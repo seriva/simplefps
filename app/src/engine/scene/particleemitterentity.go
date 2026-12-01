@@ -1,6 +1,8 @@
 package scene
 
 import (
+	"gofront/webgpu"
+
 	"../mathx"
 	"../rendering"
 )
@@ -52,10 +54,10 @@ type ParticleEmitterEntity struct {
 	pendingMs float32
 
 	backend        *rendering.Backend
-	particleBuffer rendering.GPUBuffer
-	instanceBuffer rendering.GPUBuffer
-	curveBuffer    rendering.GPUBuffer
-	bindGroup      rendering.GPUBindGroup
+	particleBuffer webgpu.Buffer
+	instanceBuffer webgpu.Buffer
+	curveBuffer    webgpu.Buffer
+	bindGroup      webgpu.BindGroup
 	gpuCapacity    int
 	uploaded       int
 	curve          []float32
@@ -172,7 +174,7 @@ func (e *ParticleEmitterEntity) ensureGPUState(r *rendering.Renderer) {
 	e.particleBuffer = b.CreateBuffer("particles", newCap*pStride*4, rendering.BufferUsageStorage, nil)
 	e.instanceBuffer = b.CreateBuffer("particle-instances", newCap*rendering.ParticleInstanceStride, rendering.BufferUsageStorage|rendering.BufferUsageVertex, nil)
 	e.curveBuffer = b.CreateFloatBuffer("particle-curve", e.curve, rendering.BufferUsageStorage)
-	e.bindGroup = b.CreateBindGroup("particles", r.Layouts.Particle, []any{
+	e.bindGroup = b.CreateBindGroup("particles", r.Layouts.Particle, []webgpu.BindGroupEntry{
 		rendering.BindingEntry(0, rendering.BufferBinding(e.particleBuffer, newCap*pStride*4)),
 		rendering.BindingEntry(1, rendering.BufferBinding(e.instanceBuffer, newCap*rendering.ParticleInstanceStride)),
 		rendering.BindingEntry(2, rendering.BufferBinding(e.curveBuffer, len(e.curve)*4)),
@@ -182,7 +184,7 @@ func (e *ParticleEmitterEntity) ensureGPUState(r *rendering.Renderer) {
 
 // Simulate uploads newly spawned records and dispatches the compute update
 // for every spawned slot with the banked frame time.
-func (e *ParticleEmitterEntity) Simulate(r *rendering.Renderer, pass rendering.GPUComputePassEncoder) {
+func (e *ParticleEmitterEntity) Simulate(r *rendering.Renderer, pass webgpu.ComputePassEncoder) {
 	if e.count == 0 || e.texture == nil || r.Backend == nil {
 		return
 	}

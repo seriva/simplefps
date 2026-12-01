@@ -1,53 +1,50 @@
 package game
 
 import (
+	"gofront/dom"
 	"strings"
 
 	"../engine/systems"
-	"js:./interop.d.ts"
 )
 
 // Controls wires DOM input events to game actions (controls.js).
 type Controls struct {
 	Weapons *WeaponSystem
+	State   *StateManager
+	Input   *systems.InputManager
+	OnJump  func()
 
 	initialized bool
 
-	onPointerLockChange func(e UIEvent)
-	onPointerLockError  func(e UIEvent)
-	onWindowFocus       func(e UIEvent)
-	onClick             func(e UIEvent)
-	onShoot             func(e UIEvent)
-	onWheel             func(e UIEvent)
-	onKeyUp             func(e UIEvent)
-	onKeyDown           func(e UIEvent)
+	onPointerLockChange func(e dom.Event)
+	onPointerLockError  func(e dom.Event)
+	onWindowFocus       func(e dom.Event)
+	onClick             func(e dom.Event)
+	onWheel             func(e dom.Event)
+	onKeyUp             func(e dom.Event)
+	onKeyDown           func(e dom.Event)
 }
 
-// NewControls creates controls driving weapons.
-func NewControls(weapons *WeaponSystem) *Controls {
-	return &Controls{Weapons: weapons}
-}
-
-// CanUseGameplayInput reports whether gameplay input is accepted.
-func CanUseGameplayInput() bool {
-	return GlobalState.Current == StateGame && !systems.GlobalConsole.IsVisible()
+// NewControls creates controls driving weapons under state and input.
+func NewControls(weapons *WeaponSystem, state *StateManager, input *systems.InputManager) *Controls {
+	return &Controls{Weapons: weapons, State: state, Input: input}
 }
 
 // HandleEscape toggles between the main menu and the game.
 func (c *Controls) HandleEscape() {
-	if systems.GlobalConsole.IsVisible() {
+	if systems.GlobalConsole.IsVisible() || c.State == nil {
 		return
 	}
-	if GlobalState.Current == StateGame {
-		GlobalState.EnterMenu(MenuMain)
-	} else if GlobalState.Current == StateMenu {
-		GlobalState.EnterGame()
+	if c.State.Current() == StateGame {
+		c.State.EnterMenu(MenuMain)
+	} else if c.State.Current() == StateMenu {
+		c.State.EnterGame()
 	}
 }
 
 // Shoot fires the current weapon when gameplay input is allowed.
 func (c *Controls) Shoot() {
-	if !CanUseGameplayInput() || c.Weapons == nil {
+	if !c.State.CanUseGameplayInput() || c.Weapons == nil {
 		return
 	}
 	c.Weapons.Shoot()
@@ -55,7 +52,7 @@ func (c *Controls) Shoot() {
 
 // Scroll cycles weapons; negative deltaY selects the previous weapon.
 func (c *Controls) Scroll(deltaY float64) {
-	if !CanUseGameplayInput() || c.Weapons == nil {
+	if !c.State.CanUseGameplayInput() || c.Weapons == nil {
 		return
 	}
 	if deltaY < 0 {
@@ -70,71 +67,85 @@ func (c *Controls) Init() {
 	if window == nil || document == nil || c.initialized {
 		return
 	}
-	c.onPointerLockChange = func(e UIEvent) {
-		if document.pointerLockElement == nil && GlobalState.Current != StateMenu {
-			GlobalState.EnterMenu(MenuMain)
+	c.onPointerLockChange = func(e dom.Event) {
+		if document.pointerLockElement == nil && c.State != nil && c.State.Current() != StateMenu {
+			c.State.EnterMenu(MenuMain)
 		}
 	}
-	c.onPointerLockError = func(e UIEvent) {
-		GlobalState.EnterGame()
-	}
-	c.onWindowFocus = func(e UIEvent) {
-		if GlobalState.Current != StateMenu {
-			GlobalState.EnterMenu(MenuMain)
+	c.onPointerLockError = func(e dom.Event) {
+		if c.State != nil {
+			c.State.EnterGame()
 		}
 	}
-	c.onClick = func(e UIEvent) {
-		if !CanUseGameplayInput() {
+	c.onWindowFocus = func(e dom.Event) {
+		if c.State != nil && c.State.Current() != StateMenu {
+			c.State.EnterMenu(MenuMain)
+		}
+	}
+	c.onClick = func(e dom.Event) {
+		if !c.State.CanUseGameplayInput() {
 			return
 		}
-		if e.button > 0 {
+		if e.(dom.MouseEvent).button > 0 {
 			return
 		}
 		if systems.ActiveSettings.IsMobile {
 			return // no tap-to-shoot on mobile
 		}
-		if e.target == nil || e.target.tagName == nil || strings.ToUpper(e.target.tagName) != "BODY" {
+		if e.target == nil {
+			return
+		}
+		target := e.target.(dom.Element)
+		if any(target.tagName) == nil || target.tagName == "" || strings.ToUpper(target.tagName) != "BODY" {
 			return
 		}
 		c.Shoot()
 	}
-	c.onShoot = func(e UIEvent) {
-		c.Shoot()
+	c.onWheel = func(e dom.Event) {
+		c.Scroll(e.(dom.WheelEvent).deltaY)
 	}
-	c.onWheel = func(e UIEvent) {
-		c.Scroll(e.deltaY)
-	}
-	c.onKeyUp = func(e UIEvent) {
-		if e.key == "Escape" {
+	c.onKeyUp = func(e dom.Event) {
+		if e.(dom.KeyboardEvent).key == "Escape" {
 			e.preventDefault()
 			c.HandleEscape()
 		}
 	}
-	c.onKeyDown = func(e UIEvent) {
-		if e.repeat {
+	c.onKeyDown = func(e dom.Event) {
+		ke := e.(dom.KeyboardEvent)
+		if ke.repeat {
 			return
 		}
-		if e.key == "`" || e.key == "~" {
+		if ke.key == "`" || ke.key == "~" {
 			// preventDefault stops the browser from typing "`" into the newly focused input.
 			e.preventDefault()
 			systems.GlobalConsole.Toggle()
 			return
 		}
-		if int(e.keyCode) != systems.ActiveSettings.Jump || !CanUseGameplayInput() {
+		if ke.keyCode != systems.ActiveSettings.Jump || !c.State.CanUseGameplayInput() {
 			return
 		}
 		e.preventDefault()
-		window.dispatchEvent(Reflect.construct(globalThis.Event, []any{"game:jump"}))
+		if c.OnJump != nil {
+			c.OnJump()
+		}
 	}
 
 	document.addEventListener("pointerlockchange", c.onPointerLockChange, false)
 	document.addEventListener("pointerlockerror", c.onPointerLockError)
 	window.addEventListener("focus", c.onWindowFocus, false)
 	window.addEventListener("click", c.onClick)
-	window.addEventListener("game:shoot", c.onShoot)
 	window.addEventListener("wheel", c.onWheel)
 	window.addEventListener("keyup", c.onKeyUp)
 	window.addEventListener("keydown", c.onKeyDown)
+
+	if c.Input != nil {
+		c.Input.OnVirtualShoot = c.Shoot
+		c.Input.OnVirtualJump = func() {
+			if c.OnJump != nil {
+				c.OnJump()
+			}
+		}
+	}
 
 	c.initialized = true
 }
@@ -148,9 +159,12 @@ func (c *Controls) Dispose() {
 	document.removeEventListener("pointerlockerror", c.onPointerLockError)
 	window.removeEventListener("focus", c.onWindowFocus, false)
 	window.removeEventListener("click", c.onClick)
-	window.removeEventListener("game:shoot", c.onShoot)
 	window.removeEventListener("wheel", c.onWheel)
 	window.removeEventListener("keyup", c.onKeyUp)
 	window.removeEventListener("keydown", c.onKeyDown)
+	if c.Input != nil {
+		c.Input.OnVirtualShoot = nil
+		c.Input.OnVirtualJump = nil
+	}
 	c.initialized = false
 }

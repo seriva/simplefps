@@ -2,20 +2,20 @@ package game
 
 import (
 	"fmt"
+	"gofront/dom"
 	"strings"
 	"testing"
 
 	"../engine/systems"
-	"js:./interop.d.ts"
 )
 
-// fakeTarget builds a stand-in DOM element for handler tests. A
-// map[string]any literal does not assign to UIElement directly; it goes
-// through an any and an assertion, which is unchecked at runtime for a .d.ts
-// interface, so the map stays a stand-in.
-func fakeTarget(fields map[string]any) UIElement {
+// fakeTarget builds a stand-in input element for handler tests. A
+// map[string]any literal does not assign to dom.HTMLInputElement directly;
+// it goes through an any and an assertion, which is unchecked at runtime for
+// a .d.ts interface, so the map stays a stand-in.
+func fakeTarget(fields map[string]any) dom.HTMLInputElement {
 	var v any = fields
-	return v.(UIElement)
+	return v.(dom.HTMLInputElement)
 }
 
 func TestUIModalAndMenus(t *testing.T) {
@@ -141,11 +141,11 @@ func TestUISettingsAndCreditsRows(t *testing.T) {
 	if gamma == nil || gamma.getAttribute("min") != "0.5" || gamma.getAttribute("max") != "2.5" || gamma.getAttribute("step") != "0.1" {
 		t.Fatalf("gamma slider attributes wrong")
 	}
-	if gamma.value != fmt.Sprintf("%0.1f", systems.ActiveSettings.Gamma) {
-		t.Errorf("gamma value %v", gamma.value)
+	if gamma.(dom.HTMLInputElement).value != fmt.Sprintf("%0.1f", systems.ActiveSettings.Gamma) {
+		t.Errorf("gamma value %v", gamma.(dom.HTMLInputElement).value)
 	}
 	fsr := document.getElementById(settingFSR)
-	if fsr == nil || fsr.checked != systems.ActiveSettings.DoFSR {
+	if fsr == nil || fsr.(dom.HTMLInputElement).checked != systems.ActiveSettings.DoFSR {
 		t.Errorf("fsr checkbox not rendered with current setting")
 	}
 	ui.Show(MenuCredits)
@@ -163,8 +163,7 @@ func TestUISliderValuesFormatted(t *testing.T) {
 	if document == nil {
 		return
 	}
-	ui, restore := useTestUI()
-	defer restore()
+	ui, _ := useTestUI()
 	s := systems.ActiveSettings
 	saved := *s
 	defer func() { *s = saved }()
@@ -201,43 +200,57 @@ func resetDOM() {
 	document.body.innerHTML = ""
 }
 
-// useTestUI mounts a fresh UIManager into an empty body and installs it and a
-// fresh StateManager as the globals the menu actions reach. The returned
-// func restores the previous globals.
-func useTestUI() (*UIManager, func()) {
-	savedUI, savedState := GlobalUI, GlobalState
+// useTestUI mounts a fresh UIManager wired to a fresh StateManager into an
+// empty document body.
+func useTestUI() (*UIManager, *StateManager) {
 	resetDOM()
 	ui := NewUIManager()
+	state := NewStateManager()
+	ui.State = state
+	state.UI = ui
 	ui.Mount()
-	GlobalUI = ui
-	GlobalState = NewStateManager()
-	return ui, func() {
-		GlobalUI, GlobalState = savedUI, savedState
-	}
+	return ui, state
 }
 
 func TestUIRefsBound(t *testing.T) {
 	if document == nil {
 		return
 	}
-	ui, restore := useTestUI()
-	defer restore()
+	ui, _ := useTestUI()
 	refs := map[string]any{
-		"ui":            ui.uiEl,
-		"backdrop":      ui.backdropEl,
-		"menuBase":      ui.menuBaseEl,
-		"header":        ui.headerEl,
-		"controls":      ui.controlsEl,
-		"dialogOverlay": ui.dialogOverlayEl,
-		"dialogHeader":  ui.dialogHeaderEl,
-		"dialogBody":    ui.dialogBodyEl,
-		"dialogBtnYes":  ui.dialogBtnYes,
-		"dialogBtnNo":   ui.dialogBtnNo,
+		"ui":           ui.uiEl,
+		"controls":     ui.controlsEl,
+		"dialogBtnYes": ui.dialogBtnYes,
+		"dialogBtnNo":  ui.dialogBtnNo,
 	}
 	for name, el := range refs {
 		if el == nil {
 			t.Errorf("UIManager ref %q not bound after Mount", name)
 		}
+	}
+	backdrop := document.getElementById("menu-backdrop")
+	menuBase := document.getElementById("menu-base")
+	dialogOverlay := document.getElementById("dialog-overlay")
+	dialogHeader := document.getElementById("dialog-header")
+	dialogBody := document.getElementById("dialog-body")
+	if backdrop == nil || menuBase == nil || dialogOverlay == nil || dialogHeader == nil || dialogBody == nil {
+		t.Fatal("UIManager DOM nodes missing after Mount")
+	}
+	ui.Show(MenuMain)
+	if !backdrop.classList.contains("visible") || !menuBase.classList.contains("visible") {
+		t.Error("Expected menu backdrop and base to gain visible class on Show")
+	}
+	ui.Hide()
+	if backdrop.classList.contains("visible") || menuBase.classList.contains("visible") {
+		t.Error("Expected menu backdrop and base to lose visible class on Hide")
+	}
+	ui.ShowDialog("Title", "Body", nil, nil)
+	if !dialogOverlay.classList.contains("visible") || dialogHeader.textContent != "Title" || dialogBody.textContent != "Body" {
+		t.Error("Expected dialog overlay, header, and body to update reactively on ShowDialog")
+	}
+	ui.HideDialog()
+	if dialogOverlay.classList.contains("visible") {
+		t.Error("Expected dialog overlay to lose visible class on HideDialog")
 	}
 }
 
@@ -258,8 +271,7 @@ func TestRenderedScreensHaveNoUnknownKeys(t *testing.T) {
 	if document == nil {
 		return
 	}
-	ui, restore := useTestUI()
-	defer restore()
+	ui, _ := useTestUI()
 
 	ui.Show(MenuMain)
 	assertNoUnknownKey(t, "main menu")
@@ -291,21 +303,20 @@ func TestEveryMenuActionHandled(t *testing.T) {
 	if document == nil {
 		return
 	}
-	ui, restore := useTestUI()
-	defer restore()
+	ui, state := useTestUI()
 	versionChecks, updateYes := 0, 0
 	ui.OnVersionCheck = func() { versionChecks++ }
 	ui.OnUpdateYes = func() { updateYes++ }
 
 	// Expected effect of each action, checked after clicking it.
 	effects := map[uiAction]func() bool{
-		actionStart:        func() bool { return GlobalState.Current == StateGame && ui.hasStarted },
+		actionStart:        func() bool { return state.Current() == StateGame && ui.hasStarted },
 		actionSettings:     func() bool { return ui.currentMenu == MenuSettings },
 		actionCredits:      func() bool { return ui.currentMenu == MenuCredits },
 		actionVersionCheck: func() bool { return versionChecks == 1 },
 		actionBack:         func() bool { return ui.currentMenu == MenuMain },
 		actionUpdateYes:    func() bool { return updateYes == 1 },
-		actionUpdateNo:     func() bool { return GlobalState.Current == StateGame },
+		actionUpdateNo:     func() bool { return state.Current() == StateGame },
 	}
 	type screen struct {
 		menu MenuID
@@ -319,21 +330,19 @@ func TestEveryMenuActionHandled(t *testing.T) {
 	for _, sc := range screens {
 		ui.activeTab = sc.tab
 		ui.Show(sc.menu)
-		// controlsEl is a UIElement, which declares no querySelectorAll; query
-		// the same #menu-controls container through document.
-		n := int(document.querySelectorAll("#menu-controls [data-action]").length.(float64))
+		n := ui.controlsEl.querySelectorAll("[data-action]").length
 		if n == 0 {
 			t.Errorf("menu %v tab %d renders no actions", sc.menu, sc.tab)
 		}
 		// Clicking re-renders the menu, so re-show and re-query per action.
 		for i := 0; i < n; i++ {
-			GlobalState.Current = StateMenu
+			state.State.Set(StateMenu)
 			ui.hasStarted = false
 			versionChecks, updateYes = 0, 0
 			ui.activeTab = sc.tab
 			ui.Show(sc.menu)
-			btn := document.querySelectorAll("#menu-controls [data-action]").item(i)
-			action := uiAction(btn.getAttribute("data-action").(string))
+			btn := ui.controlsEl.querySelectorAll("[data-action]").item(i).(dom.HTMLElement)
+			action := uiAction(btn.getAttribute("data-action"))
 			seen[action] = true
 			check, ok := effects[action]
 			if !ok {
@@ -357,8 +366,7 @@ func TestShowMenuID(t *testing.T) {
 	if document == nil {
 		return
 	}
-	ui, restore := useTestUI()
-	defer restore()
+	ui, _ := useTestUI()
 	ui.Show(MenuSettings)
 	if ui.currentMenu != MenuSettings || document.getElementById(settingGamma) == nil {
 		t.Errorf("Show(MenuSettings) did not render the settings menu (currentMenu=%v)", ui.currentMenu)
@@ -367,7 +375,8 @@ func TestShowMenuID(t *testing.T) {
 	if document.getElementById(settingGamma) != nil || document.querySelector("[data-action='" + string(actionStart) + "']") == nil {
 		t.Error("Show(MenuID(99)) should render the main menu")
 	}
-	if ui.headerEl.textContent != Translate("MAIN_MENU") {
-		t.Errorf("Show(MenuID(99)) header = %v", ui.headerEl.textContent)
+	headerEl := document.getElementById("menu-header")
+	if headerEl == nil || headerEl.textContent != Translate("MAIN_MENU") {
+		t.Errorf("Show(MenuID(99)) header = %v", headerEl)
 	}
 }

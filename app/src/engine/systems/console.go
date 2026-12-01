@@ -1,9 +1,8 @@
 package systems
 
 import (
+	"gofront/dom"
 	"strings"
-
-	"js:./interop.d.ts"
 )
 
 const (
@@ -23,9 +22,16 @@ type LogEntry struct {
 // CommandHandler represents a function handling a console command.
 type CommandHandler func(args []string) string
 
+func consoleBodyClass(visible bool) string {
+	if visible {
+		return "console-body visible"
+	}
+	return "console-body"
+}
+
 // ConsoleManager handles in-game debug console rendering, history, and command execution.
 type ConsoleManager struct {
-	visible        bool
+	visible        *gom.Signal[bool]
 	history        []string
 	historyIndex   int
 	logs           []LogEntry
@@ -33,32 +39,23 @@ type ConsoleManager struct {
 	currentCommand string
 
 	// Cached DOM elements
-	bodyEl    any
-	contentEl any
-	logsEl    any
-	inputEl   any
+	contentEl dom.HTMLElement
+	inputEl   dom.HTMLInputElement
 
-	onKeyDown any
-	onInput   any
+	onKeyDown func(dom.Event)
+	onInput   func(dom.Event)
 	mounted   bool
 }
 
 // NewConsoleManager creates an unmounted ConsoleManager instance.
 func NewConsoleManager() *ConsoleManager {
 	return &ConsoleManager{
-		visible:      false,
+		visible:      gom.NewSignal(false),
 		history:      make([]string, 0),
 		historyIndex: -1,
 		logs:         make([]LogEntry, 0),
 		commands:     make(map[string]CommandHandler),
 	}
-}
-
-func escapeConsoleHTML(s string) string {
-	s = strings.ReplaceAll(s, "&", "&amp;")
-	s = strings.ReplaceAll(s, "<", "&lt;")
-	s = strings.ReplaceAll(s, ">", "&gt;")
-	return s
 }
 
 // Mount mounts the debug console template and styles to the DOM.
@@ -67,27 +64,25 @@ func (cm *ConsoleManager) Mount() {
 		return
 	}
 	refs := map[string]any{}
-	gom.MountTo("body", ConsoleView(), refs)
+	gom.MountTo("body", ConsoleView(cm.visible), refs)
 
-	cm.bodyEl = refs["body"]
-	cm.contentEl = refs["content"]
-	cm.logsEl = refs["logs"]
-	cm.inputEl = refs["input"]
+	cm.contentEl = refs["content"].(dom.HTMLElement)
+	cm.inputEl = refs["input"].(dom.HTMLInputElement)
 
 	if cm.inputEl != nil {
-		cm.onInput = func(e any) {
+		cm.onInput = func(e dom.Event) {
 			if e != nil && e.target != nil {
-				cm.currentCommand = e.target.value.(string)
+				cm.currentCommand = e.target.(dom.HTMLInputElement).value
 				cm.historyIndex = -1
 			}
 		}
 		cm.inputEl.addEventListener("input", cm.onInput, false)
 
-		cm.onKeyDown = func(e any) {
+		cm.onKeyDown = func(e dom.Event) {
 			if e == nil {
 				return
 			}
-			key := e.key.(string)
+			key := e.(dom.KeyboardEvent).key
 			if key == "`" || key == "~" {
 				e.preventDefault()
 				// Stop the window-level toggle from firing on the same keypress.
@@ -110,6 +105,9 @@ func (cm *ConsoleManager) Mount() {
 	}
 
 	cm.mounted = true
+	if len(cm.logs) > 0 {
+		cm.updateLogDOM()
+	}
 }
 
 func (cm *ConsoleManager) navigateHistory(up bool) {
@@ -181,20 +179,12 @@ func (cm *ConsoleManager) AddLog(message, color string) {
 }
 
 func (cm *ConsoleManager) updateLogDOM() {
-	if cm.logsEl == nil {
+	if !cm.mounted || document == nil {
 		return
 	}
-	var sb strings.Builder
-	for i := 0; i < len(cm.logs); i++ {
-		sb.WriteString("<span style=\"color: ")
-		sb.WriteString(cm.logs[i].Color)
-		sb.WriteString("\">")
-		sb.WriteString(escapeConsoleHTML(cm.logs[i].Message))
-		sb.WriteString("<br /></span>")
-	}
-	cm.logsEl.innerHTML = sb.String()
+	gom.Mount("#console-logs", ConsoleLogs(cm.logs))
 	if cm.contentEl != nil {
-		cm.contentEl.scrollTop = cm.contentEl.scrollHeight
+		cm.contentEl.scrollTop = float64(cm.contentEl.scrollHeight)
 	}
 }
 
@@ -224,31 +214,25 @@ func (cm *ConsoleManager) Error(message string) {
 
 // Toggle flips the visibility of the console overlay.
 func (cm *ConsoleManager) Toggle() {
-	cm.SetVisible(!cm.visible)
+	cm.SetVisible(!cm.visible.Get())
 }
 
 // SetVisible sets the visibility of the console overlay explicitly.
 func (cm *ConsoleManager) SetVisible(show bool) {
-	cm.visible = show
-	if cm.bodyEl != nil {
-		if cm.visible {
-			cm.bodyEl.classList.add("visible")
-			if cm.inputEl != nil {
-				cm.inputEl.disabled = false
-				cm.inputEl.focus()
-			}
+	cm.visible.Set(show)
+	if cm.inputEl != nil {
+		if show {
+			cm.inputEl.disabled = false
+			cm.inputEl.focus()
 		} else {
-			cm.bodyEl.classList.remove("visible")
-			if cm.inputEl != nil {
-				cm.inputEl.blur()
-			}
+			cm.inputEl.blur()
 		}
 	}
 }
 
 // IsVisible returns whether the debug console is active on screen.
 func (cm *ConsoleManager) IsVisible() bool {
-	return cm.visible
+	return cm.visible.Get()
 }
 
 // RegisterCmd registers a command handler callback under a given name.

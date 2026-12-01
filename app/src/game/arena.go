@@ -168,9 +168,10 @@ func setVec3(out *mathx.Vec3, coords []float32) {
 // directional light, skybox, static chunks, pickups and NPC stand-ins at the
 // unused spawn points.
 type Arena struct {
-	Scene   *scene.Scene
-	Camera  *systems.Camera
-	Pickups *PickupSystem
+	Scene     *scene.Scene
+	Camera    *systems.Camera
+	Pickups   *PickupSystem
+	Resources *assets.ResourceManager
 
 	Config     *ArenaConfig
 	SpawnPoint *SpawnPoint
@@ -187,7 +188,7 @@ type Arena struct {
 
 // NewArena creates an arena loader bound to scene, camera and pickup system.
 func NewArena(s *scene.Scene, camera *systems.Camera, pickups *PickupSystem) *Arena {
-	return &Arena{Scene: s, Camera: camera, Pickups: pickups}
+	return &Arena{Scene: s, Camera: camera, Pickups: pickups, Resources: assets.NewResourceManager()}
 }
 
 // Load fetches resources/arenas/<name>/config.arena and builds the scene.
@@ -204,7 +205,7 @@ async func (a *Arena) Load(name string) bool {
 }
 
 async func (a *Arena) load(name string) bool {
-	r := assets.GlobalResources
+	r := a.Resources
 	text := await r.Fetch(r.BasePath + "arenas/" + name + "/config.arena")
 	if text == nil {
 		systems.GlobalConsole.Warn("[Arena] Failed to load arena " + name + ": config not found")
@@ -295,7 +296,7 @@ func (a *Arena) Build(cfg *ArenaConfig) error {
 
 func (a *Arena) setupLighting(cfg *ArenaConfig) {
 	if cfg.LightGrid != nil && cfg.LightGrid.Src != "" {
-		data := assets.GlobalResources.GetBytes(cfg.LightGrid.Src)
+		data := a.Resources.GetBytes(cfg.LightGrid.Src)
 		if data != nil {
 			a.Scene.LightGrid().Load(&scene.LightGridConfig{
 				Origin: cfg.LightGrid.Origin,
@@ -313,10 +314,10 @@ func (a *Arena) setupEnvironment(cfg *ArenaConfig) error {
 	if cfg.Skybox != "" {
 		a.Scene.AddEntity(scene.NewSkyboxEntity(cfg.Skybox, a.SkyboxMesh, nil))
 		// The shared skybox cube was just renamed to this arena's materials.
-		assets.GlobalResources.BindMesh(a.SkyboxMesh)
+		a.Resources.BindMesh(a.SkyboxMesh)
 	}
 	for i := 0; i < len(cfg.Chunks); i++ {
-		mesh := assets.GlobalResources.GetMesh(cfg.Chunks[i])
+		mesh := a.Resources.GetMesh(cfg.Chunks[i])
 		if mesh == nil {
 			systems.GlobalConsole.Warn("[Arena] Missing chunk mesh: " + cfg.Chunks[i])
 			continue
@@ -348,7 +349,7 @@ func (a *Arena) setupSpawnPointModels(cfg *ArenaConfig) {
 	if len(cfg.SpawnPoints) < 2 {
 		return
 	}
-	r := assets.GlobalResources
+	r := a.Resources
 	mesh := r.GetSkinnedMesh(ArenaNPCMesh)
 	skeleton := r.GetSkeleton(ArenaNPCMesh)
 	anim := r.GetAnimation(ArenaNPCAnim)

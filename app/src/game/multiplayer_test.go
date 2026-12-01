@@ -1,12 +1,13 @@
 package game
 
 import (
+	"math"
 	"testing"
 
 	"../engine/mathx"
 	"../engine/scene"
 	"../engine/systems"
-	"js:./interop.d.ts"
+	"js:../dependencies/peerjs.d.ts"
 )
 
 // ---------------------------------------------------------------------------
@@ -29,10 +30,22 @@ func (c *fakeConn) on(event string, handler any) { c.handlers[event] = handler }
 func (c *fakeConn) send(data any)                { c.sent = append(c.sent, data) }
 func (c *fakeConn) close()                       { c.closed = true }
 
+func callHandler(h any, arg any) {
+	switch fn := h.(type) {
+	case func():
+		fn()
+	case func(any):
+		fn(arg)
+	case func(string):
+		fn(arg.(string))
+	case func(PeerDataConnection):
+		fn(arg.(PeerDataConnection))
+	}
+}
+
 func (c *fakeConn) emit(event string, arg any) {
-	h := c.handlers[event]
-	if h != nil {
-		h(arg)
+	if h := c.handlers[event]; h != nil {
+		callHandler(h, arg)
 	}
 }
 
@@ -57,9 +70,8 @@ func (p *fakePeer) connect(peerID string, options any) any {
 }
 
 func (p *fakePeer) emit(event string, arg any) {
-	h := p.handlers[event]
-	if h != nil {
-		h(arg)
+	if h := p.handlers[event]; h != nil {
+		callHandler(h, arg)
 	}
 }
 
@@ -98,7 +110,7 @@ func TestIsVec3(t *testing.T) {
 	if IsVec3(nil) || IsVec3([]float64{1, 2}) || IsVec3("abc") || IsVec3(42) {
 		t.Error("short, non-array or non-numeric values must be rejected")
 	}
-	var nan any = globalThis.NaN
+	var nan any = math.NaN()
 	if IsVec3([]any{1, nan, 3}) || IsVec3([]any{1, "2", 3}) || IsVec3([]any{nil, 2, 3}) {
 		t.Error("non-finite or non-number components must be rejected")
 	}
@@ -124,7 +136,7 @@ func TestIsVec3(t *testing.T) {
 func TestRemotePlayerEasesAndDestroys(t *testing.T) {
 	s, _ := newTestScene()
 	start := mathx.Vec3{X: 0, Y: 10, Z: 0}
-	rp := NewRemotePlayer(s, "p1", &start)
+	rp := NewRemotePlayer(s, nil, "p1", &start)
 	if meshCount(s) != 1 || !rp.Entity.Base.CastShadow {
 		t.Fatal("remote player must add a shadow-casting mesh entity")
 	}
@@ -244,8 +256,8 @@ async func TestMultiplayerHostFlow(t *testing.T) {
 	if len(conn.sent) != 1 {
 		t.Fatalf("expected 1 broadcast, got %d", len(conn.sent))
 	}
-	pkt := conn.sent[0]
-	players := pkt.payload.players
+	pkt := conn.sent[0].(map[string]any)
+	players := pkt["payload"].players
 	if pkt["type"] != systems.NetMsgState || players.length != 2 {
 		t.Fatalf("unexpected STATE packet")
 	}
@@ -317,13 +329,13 @@ async func TestMultiplayerJoinFlow(t *testing.T) {
 	if len(conn.sent) != 1 {
 		t.Fatalf("expected 1 throttled POS packet, got %d", len(conn.sent))
 	}
-	pkt := conn.sent[0]
-	if pkt["type"] != systems.NetMsgPosition || pkt.payload.pos[0] != 5 || pkt.payload.pos[2] != 7 {
+	pkt := conn.sent[0].(map[string]any)
+	if pkt["type"] != systems.NetMsgPosition || pkt["payload"].pos[0] != 5 || pkt["payload"].pos[2] != 7 {
 		t.Error("client must send the camera position")
 	}
 	cam.Position.Set(8, 6, 7)
 	mp.UpdateAt(0.016, 1100)
-	if len(conn.sent) != 2 || conn.sent[1].payload != conn.sent[0].payload || pkt.payload.pos[0] != 8 {
+	if len(conn.sent) != 2 || conn.sent[1].payload != conn.sent[0].payload || pkt["payload"].pos[0] != 8 {
 		t.Error("client must reuse and refresh the POS payload")
 	}
 

@@ -102,19 +102,49 @@ func TestConsoleToggleAndMount(t *testing.T) {
 	}
 
 	// Mount in test environment (safe in both headless and JSDOM)
+	if document != nil {
+		document.body.innerHTML = ""
+	}
 	cm.Mount()
 	if cm.mounted && document != nil {
 		body := document.getElementById("console-body")
 		if body == nil {
-			t.Error("Expected console-body element in DOM after Mount")
+			t.Fatal("Expected console-body element in DOM after Mount")
+		}
+		if body.className != "console-body" {
+			t.Errorf("Expected hidden class, got %q", body.className)
+		}
+		cm.Toggle()
+		if body.className != "console-body visible" {
+			t.Errorf("Expected visible class after Toggle, got %q", body.className)
+		}
+		cm.SetVisible(false)
+		if body.className != "console-body" {
+			t.Errorf("Expected hidden class after SetVisible(false), got %q", body.className)
 		}
 	}
 }
 
-func TestEscapeConsoleHTML(t *testing.T) {
-	escaped := escapeConsoleHTML("<script>alert('xss') & test</script>")
-	if strings.Contains(escaped, "<script>") || strings.Contains(escaped, "& ") {
-		t.Errorf("HTML characters were not properly escaped: %s", escaped)
+func TestConsoleLogRendersTextSafely(t *testing.T) {
+	if document == nil {
+		return
+	}
+	document.body.innerHTML = ""
+	cm := NewConsoleManager()
+	cm.Mount()
+
+	raw := "<script>alert('xss') & test</script>"
+	cm.Log(raw)
+
+	logsEl := document.getElementById("console-logs")
+	if logsEl == nil {
+		t.Fatal("Expected console-logs element in DOM")
+	}
+	if logsEl.querySelector("script") != nil {
+		t.Fatal("Log message must render as text, not HTML")
+	}
+	if !strings.Contains(logsEl.textContent, raw) {
+		t.Errorf("Expected textContent %q to contain %q", logsEl.textContent, raw)
 	}
 }
 

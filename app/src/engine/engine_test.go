@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"gofront/dom"
 	"strings"
 	"testing"
 
@@ -40,7 +41,7 @@ func (s *engineNopScene) Transparent() *rendering.DrawList       { return s.draw
 func newEngineBackend() (*fakegpu.Device, *rendering.Backend) {
 	dev := fakegpu.NewDevice()
 	b := rendering.NewBackend()
-	b.Canvas = map[string]any{"clientWidth": 320, "clientHeight": 240, "width": 320, "height": 240}
+	b.Canvas = any(map[string]any{"clientWidth": 320, "clientHeight": 240, "width": 320, "height": 240}).(dom.HTMLCanvasElement)
 	var d any = dev
 	var ctx any = fakegpu.NewContext(dev, 320, 240)
 	b.InitWithDevice(d, ctx)
@@ -65,8 +66,9 @@ func TestBackendInitFailsWithoutWebGPU(t *testing.T) {
 }
 
 func TestEngineInitGracefulWithoutWebGPU(t *testing.T) {
+	e := New()
 	ready := false
-	Init(func() { ready = true })
+	e.Init(func() { ready = true })
 	if !ready {
 		t.Fatal("Expected Init onReady to be called even when WebGPU is unavailable")
 	}
@@ -74,42 +76,43 @@ func TestEngineInitGracefulWithoutWebGPU(t *testing.T) {
 
 func TestEngineLifecycle(t *testing.T) {
 	dev, b := newEngineBackend()
-	InitWithBackend(b)
-	if CurrentBackend != b || GetBackend() != b {
-		t.Fatal("Expected CurrentBackend to be set")
+	e := New()
+	e.InitWithBackend(b)
+	if e.Backend != b || e.GetBackend() != b {
+		t.Fatal("Expected Backend to be set")
 	}
-	if ActiveRenderer == nil || !ActiveRenderer.Ready() {
-		t.Fatal("Expected ActiveRenderer to be initialized and ready")
+	if e.Renderer == nil || !e.Renderer.Ready() {
+		t.Fatal("Expected Renderer to be initialized and ready")
 	}
-	if ActiveCamera == nil {
-		t.Fatal("Expected ActiveCamera to be initialized")
+	if e.Camera == nil {
+		t.Fatal("Expected Camera to be initialized")
 	}
 	if len(dev.Pipelines) == 0 {
 		t.Error("renderer init must create pipelines on the device")
 	}
 
-	Pause(true)
-	if !IsPaused() {
+	e.Pause(true)
+	if !e.IsPaused() {
 		t.Error("Expected engine to be paused")
 	}
-	Pause(false)
-	if IsPaused() {
+	e.Pause(false)
+	if e.IsPaused() {
 		t.Error("Expected engine to be unpaused")
 	}
 
 	gameUpdated := false
 	alwaysUpdated := false
-	SetCallbacks(
+	e.SetCallbacks(
 		func(dt float32) { gameUpdated = true },
 		func(dt float32) { alwaysUpdated = true },
 	)
 
-	FrameStep(1000.0)
-	FrameStep(1016.0)
-	ActiveScene = newEngineNopScene()
+	e.FrameStep(1000.0)
+	e.FrameStep(1016.0)
+	e.Scene = newEngineNopScene()
 	dev.ResetFrame()
-	RenderFrame(1.016)
-	ActiveScene = nil
+	e.RenderFrame(1.016)
+	e.Scene = nil
 	if dev.Submits != 1 {
 		t.Errorf("RenderFrame must submit one command buffer, got %d", dev.Submits)
 	}
@@ -121,10 +124,10 @@ func TestEngineLifecycle(t *testing.T) {
 		t.Error("Expected alwaysUpdate callback to be called")
 	}
 
-	Pause(true)
+	e.Pause(true)
 	gameUpdated = false
 	alwaysUpdated = false
-	FrameStep(1032.0)
+	e.FrameStep(1032.0)
 	if gameUpdated {
 		t.Error("Expected gameUpdate NOT to be called when paused")
 	}
@@ -132,24 +135,25 @@ func TestEngineLifecycle(t *testing.T) {
 		t.Error("Expected alwaysUpdate to be called even when paused")
 	}
 
-	Dispose()
-	if CurrentBackend != nil {
-		t.Error("Expected CurrentBackend to be cleaned up after dispose")
+	e.Dispose()
+	if e.Backend != nil {
+		t.Error("Expected Backend to be cleaned up after dispose")
 	}
-	if ActiveRenderer != nil {
-		t.Error("Expected ActiveRenderer to be cleaned up after dispose")
+	if e.Renderer != nil {
+		t.Error("Expected Renderer to be cleaned up after dispose")
 	}
 }
 
 func TestSettingsSyncToBackend(t *testing.T) {
 	_, b := newEngineBackend()
-	InitWithBackend(b)
-	defer Dispose()
+	e := New()
+	e.InitWithBackend(b)
+	defer e.Dispose()
 
 	s := systems.ActiveSettings
 	s.RenderScale = 0.5
 	s.DoFSR = true
-	syncBackendSettings()
+	e.syncBackendSettings()
 	if b.RenderScale != 0.5 || !b.DoFSR {
 		t.Errorf("backend settings not synced: scale=%v fsr=%v", b.RenderScale, b.DoFSR)
 	}
@@ -157,8 +161,9 @@ func TestSettingsSyncToBackend(t *testing.T) {
 
 func TestApplySettings(t *testing.T) {
 	_, b := newEngineBackend()
-	InitWithBackend(b)
-	defer Dispose()
+	e := New()
+	e.InitWithBackend(b)
+	defer e.Dispose()
 
 	s := systems.ActiveSettings
 	origScale := s.RenderScale
@@ -168,32 +173,33 @@ func TestApplySettings(t *testing.T) {
 		s.RenderScale = origScale
 		s.DoFSR = origFSR
 		s.ShowStats = origStats
-		ApplySettings()
+		e.ApplySettings()
 	}()
 
 	s.RenderScale = 0.5
 	s.DoFSR = false
 	s.ShowStats = true
-	ApplySettings()
+	e.ApplySettings()
 
 	if b.RenderScale != 0.5 || b.DoFSR != false {
 		t.Errorf("ApplySettings did not sync backend: scale=%v fsr=%v", b.RenderScale, b.DoFSR)
 	}
-	if !systems.GlobalStats.IsVisible() {
-		t.Error("ApplySettings did not toggle GlobalStats on")
+	if !e.Stats.IsVisible() {
+		t.Error("ApplySettings did not toggle Stats on")
 	}
 
 	s.ShowStats = false
-	ApplySettings()
-	if systems.GlobalStats.IsVisible() {
-		t.Error("ApplySettings did not toggle GlobalStats off")
+	e.ApplySettings()
+	if e.Stats.IsVisible() {
+		t.Error("ApplySettings did not toggle Stats off")
 	}
 }
 
 func TestEngineConsoleCommands(t *testing.T) {
 	_, b := newEngineBackend()
-	InitWithBackend(b)
-	defer Dispose()
+	e := New()
+	e.InitWithBackend(b)
+	defer e.Dispose()
 	c := systems.GlobalConsole
 
 	if res := c.ExecuteCmd("settings"); !strings.Contains(res, "\"RenderScale\"") {
@@ -208,12 +214,12 @@ func TestEngineConsoleCommands(t *testing.T) {
 		t.Errorf("tnc should toggle, got %q then %q", first, second)
 	}
 
-	d := ActiveRenderer.Debug
+	d := e.Renderer.Debug
 	if c.ExecuteCmd("twf") != "wireframes on" || !d.ShowWireframes {
-		t.Error("twf must flip ActiveRenderer.Debug.ShowWireframes on")
+		t.Error("twf must flip e.Renderer.Debug.ShowWireframes on")
 	}
 	if c.ExecuteCmd("twf") != "wireframes off" || d.ShowWireframes {
-		t.Error("twf must flip ActiveRenderer.Debug.ShowWireframes off")
+		t.Error("twf must flip e.Renderer.Debug.ShowWireframes off")
 	}
 	c.ExecuteCmd("tbv")
 	c.ExecuteCmd("tlv")
@@ -229,33 +235,35 @@ func flipBoolField(p *bool) bool {
 }
 
 // TestToggleDebugFieldPointer guards the pointer-to-field form toggleDebug
-// takes (&ActiveRenderer.Debug.ShowSkeleton). It replaced a per-command flip
+// takes (&e.Renderer.Debug.ShowSkeleton). It replaced a per-command flip
 // callback that worked around &d.ShowSkeleton being a detached box, a WASM-only
 // GoFront bug (engine is a js package). A write through the *bool must reach
 // the live options.
 func TestToggleDebugFieldPointer(t *testing.T) {
 	_, b := newEngineBackend()
-	InitWithBackend(b)
-	defer Dispose()
+	e := New()
+	e.InitWithBackend(b)
+	defer e.Dispose()
 
-	d := ActiveRenderer.Debug
+	d := e.Renderer.Debug
 	before := d.ShowSkeleton
-	if got := flipBoolField(&ActiveRenderer.Debug.ShowSkeleton); got == before {
+	if got := flipBoolField(&e.Renderer.Debug.ShowSkeleton); got == before {
 		t.Fatalf("flip through *bool returned %v, want %v", got, !before)
 	}
 	if d.ShowSkeleton == before {
-		t.Error("write through &ActiveRenderer.Debug.ShowSkeleton must reach the live debug options")
+		t.Error("write through &e.Renderer.Debug.ShowSkeleton must reach the live debug options")
 	}
 	flipBoolField(&d.ShowSkeleton)
-	if ActiveRenderer.Debug.ShowSkeleton != before {
+	if e.Renderer.Debug.ShowSkeleton != before {
 		t.Error("second flip through &d.ShowSkeleton must restore the original value")
 	}
 }
 
 func TestDebugCommandsWithoutRenderer(t *testing.T) {
 	_, b := newEngineBackend()
-	InitWithBackend(b)
-	Dispose()
+	e := New()
+	e.InitWithBackend(b)
+	e.Dispose()
 
 	c := systems.GlobalConsole
 	for _, cmd := range []string{"tbv", "twf", "tlv", "tsk"} {
@@ -267,21 +275,22 @@ func TestDebugCommandsWithoutRenderer(t *testing.T) {
 
 func TestStartRequiresScene(t *testing.T) {
 	_, b := newEngineBackend()
-	InitWithBackend(b)
-	defer Dispose()
+	e := New()
+	e.InitWithBackend(b)
+	defer e.Dispose()
 
-	ActiveScene = nil
-	if err := Start(); err != ErrNoScene {
-		t.Fatalf("Start without ActiveScene must return ErrNoScene, got %v", err)
+	e.Scene = nil
+	if err := e.Start(); err != ErrNoScene {
+		t.Fatalf("Start without Scene must return ErrNoScene, got %v", err)
 	}
-	if rafId != nil {
+	if e.rafId != 0 {
 		t.Error("Start must not schedule a frame without a scene")
 	}
 
-	ActiveScene = newEngineNopScene()
-	defer func() { ActiveScene = nil }()
-	if err := Start(); err != nil {
+	e.Scene = newEngineNopScene()
+	defer func() { e.Scene = nil }()
+	if err := e.Start(); err != nil {
 		t.Fatalf("Start with a scene must succeed, got %v", err)
 	}
-	Stop()
+	e.Stop()
 }

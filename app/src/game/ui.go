@@ -1,10 +1,10 @@
 package game
 
 import (
+	"gofront/dom"
 	"strconv"
 
 	"../engine/systems"
-	"js:./interop.d.ts"
 )
 
 // uiAction is a menu button's data-action value, shared by menus.templ and
@@ -41,27 +41,33 @@ func tabClass(active bool) string {
 	return "menu-tab"
 }
 
+func visibleClass(base string, visible bool) string {
+	if visible {
+		return base + " visible"
+	}
+	return base
+}
+
 // UIManager manages menu overlays, tabs, settings changes, and modal dialogs.
 type UIManager struct {
-	currentMenu MenuID
-	activeTab   int
-	hasStarted  bool
-	visible     bool
-	mounted     bool
+	currentMenu   MenuID
+	activeTab     int
+	hasStarted    bool
+	visible       *gom.Signal[bool]
+	header        *gom.Signal[string]
+	dialogVisible *gom.Signal[bool]
+	dialogTitle   *gom.Signal[string]
+	dialogBody    *gom.Signal[string]
+	mounted       bool
 
-	// Cached DOM elements
-	uiEl            UIElement
-	backdropEl      UIElement
-	menuBaseEl      UIElement
-	headerEl        UIElement
-	controlsEl      UIElement
-	dialogOverlayEl UIElement
-	dialogHeaderEl  UIElement
-	dialogBodyEl    UIElement
-	dialogBtnYes    UIElement
-	dialogBtnNo     UIElement
+	// Cached DOM elements needed for event delegation and mounting
+	uiEl         dom.HTMLElement
+	controlsEl   dom.HTMLElement
+	dialogBtnYes dom.HTMLElement
+	dialogBtnNo  dom.HTMLElement
 
 	// Callbacks
+	State             *StateManager
 	OnVersionCheck    func()
 	OnUpdateYes       func()
 	OnSettingsChanged func()
@@ -72,10 +78,14 @@ type UIManager struct {
 // NewUIManager creates an unmounted UIManager.
 func NewUIManager() *UIManager {
 	return &UIManager{
-		currentMenu: MenuMain,
-		activeTab:   0,
-		hasStarted:  false,
-		visible:     false,
+		currentMenu:   MenuMain,
+		activeTab:     0,
+		hasStarted:    false,
+		visible:       gom.NewSignal(false),
+		header:        gom.NewSignal(""),
+		dialogVisible: gom.NewSignal(false),
+		dialogTitle:   gom.NewSignal(""),
+		dialogBody:    gom.NewSignal(""),
 	}
 }
 
@@ -85,25 +95,19 @@ func (ui *UIManager) Mount() {
 		return
 	}
 	refs := map[string]any{}
-	gom.MountTo("body", MenuView(), refs)
+	gom.MountTo("body", MenuView(ui.visible, ui.header, ui.dialogVisible, ui.dialogTitle, ui.dialogBody), refs)
 
-	ui.uiEl            = refs["ui"].(UIElement)
-	ui.backdropEl      = refs["backdrop"].(UIElement)
-	ui.menuBaseEl      = refs["menuBase"].(UIElement)
-	ui.headerEl        = refs["header"].(UIElement)
-	ui.controlsEl      = refs["controls"].(UIElement)
-	ui.dialogOverlayEl = refs["dialogOverlay"].(UIElement)
-	ui.dialogHeaderEl  = refs["dialogHeader"].(UIElement)
-	ui.dialogBodyEl    = refs["dialogBody"].(UIElement)
-	ui.dialogBtnYes    = refs["dialogBtnYes"].(UIElement)
-	ui.dialogBtnNo     = refs["dialogBtnNo"].(UIElement)
+	ui.uiEl         = refs["ui"].(dom.HTMLElement)
+	ui.controlsEl   = refs["controls"].(dom.HTMLElement)
+	ui.dialogBtnYes = refs["dialogBtnYes"].(dom.HTMLElement)
+	ui.dialogBtnNo  = refs["dialogBtnNo"].(dom.HTMLElement)
 
 	if ui.uiEl != nil {
-		ui.uiEl.addEventListener("click", func(e UIEvent) {
+		ui.uiEl.addEventListener("click", func(e dom.Event) {
 			if e == nil || e.target == nil {
 				return
 			}
-			target := e.target
+			target := e.target.(dom.HTMLElement)
 
 			// Dialog buttons
 			if target == ui.dialogBtnYes {
@@ -135,7 +139,9 @@ func (ui *UIManager) Mount() {
 				switch uiAction(action) {
 				case actionStart:
 					ui.hasStarted = true
-					GlobalState.EnterGame()
+					if ui.State != nil {
+						ui.State.EnterGame()
+					}
 				case actionSettings:
 					ui.Show(MenuSettings)
 				case actionCredits:
@@ -151,21 +157,23 @@ func (ui *UIManager) Mount() {
 						ui.OnUpdateYes()
 					}
 				case actionUpdateNo:
-					GlobalState.EnterGame()
+					if ui.State != nil {
+						ui.State.EnterGame()
+					}
 				}
 			}
 		}, false)
 
 		// Settings input & change listener
-		ui.uiEl.addEventListener("change", func(e UIEvent) {
+		ui.uiEl.addEventListener("change", func(e dom.Event) {
 			if e != nil && e.target != nil {
-				ui.onSettingChange(e.target)
+				ui.onSettingChange(e.target.(dom.HTMLInputElement))
 			}
 		}, false)
 
-		ui.uiEl.addEventListener("input", func(e UIEvent) {
+		ui.uiEl.addEventListener("input", func(e dom.Event) {
 			if e != nil && e.target != nil {
-				ui.onSettingInput(e.target)
+				ui.onSettingInput(e.target.(dom.HTMLInputElement))
 			}
 		}, false)
 	}
@@ -175,7 +183,7 @@ func (ui *UIManager) Mount() {
 
 // onSettingChange applies a checkbox or render-scale change from the
 // settings menu.
-func (ui *UIManager) onSettingChange(target UIElement) {
+func (ui *UIManager) onSettingChange(target dom.HTMLInputElement) {
 	s := systems.ActiveSettings
 	switch target.id {
 	case settingFSR:
@@ -199,7 +207,7 @@ func (ui *UIManager) onSettingChange(target UIElement) {
 }
 
 // onSettingInput applies a live slider change from the settings menu.
-func (ui *UIManager) onSettingInput(target UIElement) {
+func (ui *UIManager) onSettingInput(target dom.HTMLInputElement) {
 	s := systems.ActiveSettings
 	switch target.id {
 	case settingGamma:
@@ -221,7 +229,7 @@ func (ui *UIManager) onSettingInput(target UIElement) {
 }
 
 // sliderValue parses an input element's value; false when it is not a number.
-func sliderValue(target UIElement) (float32, bool) {
+func sliderValue(target dom.HTMLInputElement) (float32, bool) {
 	f, err := strconv.ParseFloat(target.value, 32)
 	return float32(f), err == nil
 }
@@ -249,15 +257,7 @@ func (ui *UIManager) Show(menu MenuID) {
 		ui.Mount()
 	}
 	ui.currentMenu = menu
-	ui.visible = true
-
-	if ui.backdropEl != nil {
-		ui.backdropEl.classList.add("visible")
-	}
-	if ui.menuBaseEl != nil {
-		ui.menuBaseEl.classList.add("visible")
-	}
-
+	ui.visible.Set(true)
 	ui.renderCurrentMenu()
 }
 
@@ -292,20 +292,12 @@ func (ui *UIManager) renderCurrentMenu() {
 		gom.Mount("#menu-controls", MainMenuContent(ui.hasStarted))
 	}
 
-	if ui.headerEl != nil {
-		ui.headerEl.textContent = headerText
-	}
+	ui.header.Set(headerText)
 }
 
 // Hide closes the menu overlay.
 func (ui *UIManager) Hide() {
-	ui.visible = false
-	if ui.menuBaseEl != nil {
-		ui.menuBaseEl.classList.remove("visible")
-	}
-	if ui.backdropEl != nil {
-		ui.backdropEl.classList.remove("visible")
-	}
+	ui.visible.Set(false)
 }
 
 // ShowDialog displays the modal confirmation dialog.
@@ -316,30 +308,19 @@ func (ui *UIManager) ShowDialog(title, message string, onYes, onNo func()) {
 	ui.dialogOnYes = onYes
 	ui.dialogOnNo = onNo
 
-	if ui.dialogHeaderEl != nil {
-		ui.dialogHeaderEl.textContent = title
-	}
-	if ui.dialogBodyEl != nil {
-		ui.dialogBodyEl.textContent = message
-	}
-	if ui.dialogOverlayEl != nil {
-		ui.dialogOverlayEl.classList.add("visible")
-	}
+	ui.dialogTitle.Set(title)
+	ui.dialogBody.Set(message)
+	ui.dialogVisible.Set(true)
 }
 
 // HideDialog closes the modal dialog.
 func (ui *UIManager) HideDialog() {
-	if ui.dialogOverlayEl != nil {
-		ui.dialogOverlayEl.classList.remove("visible")
-	}
+	ui.dialogVisible.Set(false)
 	ui.dialogOnYes = nil
 	ui.dialogOnNo = nil
 }
 
 // IsVisible returns whether a menu overlay is currently displayed.
 func (ui *UIManager) IsVisible() bool {
-	return ui.visible
+	return ui.visible.Get()
 }
-
-// GlobalUI is the singleton UI manager.
-var GlobalUI = NewUIManager()

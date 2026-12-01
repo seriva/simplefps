@@ -2,7 +2,7 @@
 // the calls the rendering package makes (pipelines, bind groups, draws,
 // dispatches, buffer writes) so unit tests can assert on them without a
 // browser. Method and field names are lowercase on purpose: the rendering
-// package calls them through the WebGPU-shaped interfaces in interop.d.ts,
+// package calls them through the gofront/webgpu interfaces,
 // which compile to plain JS property access.
 package fakegpu
 
@@ -156,8 +156,10 @@ func (p *FakeRenderPass) setPipeline(pipeline any) {
 
 func (p *FakeRenderPass) setBindGroup(index int, bg any, offsets any) {
 	p.dev.SetBindGroupCalls++
-	if index == 2 && offsets != nil && offsets.length.(int) > 0 {
-		p.objectOffset = offsets[0].(int)
+	if index == 2 {
+		if offs, ok := offsets.([]int); ok && len(offs) > 0 {
+			p.objectOffset = offs[0]
+		}
 	}
 	if index == 1 && bg != nil {
 		p.group1 = bg.label.(string)
@@ -205,8 +207,10 @@ func (p *FakeComputePass) setPipeline(pipeline any) {
 }
 
 func (p *FakeComputePass) setBindGroup(index int, bg any, offsets any) {
-	if index == 2 && offsets != nil && offsets.length.(int) > 0 {
-		p.objectOffset = offsets[0].(int)
+	if index == 2 {
+		if offs, ok := offsets.([]int); ok && len(offs) > 0 {
+			p.objectOffset = offs[0]
+		}
 	}
 	if index == 1 && bg != nil {
 		p.group1 = bg.label.(string)

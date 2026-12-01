@@ -1,11 +1,9 @@
 package game
 
 import (
-	"strings"
+	"gofront/dom"
 
-	"../engine"
 	"../engine/systems"
-	"js:./interop.d.ts"
 )
 
 // GameState represents the current high-level state of the game.
@@ -42,92 +40,87 @@ const (
 	MenuUpdate
 )
 
-// menuFromName maps an external menu name (the changestate event's
-// detail.menu) to a MenuID. Unknown names, including "", return MenuMain and
-// false.
-func menuFromName(name string) (MenuID, bool) {
-	switch name {
-	case "MAIN_MENU":
-		return MenuMain, true
-	case "SETTINGS_MENU":
-		return MenuSettings, true
-	case "CREDITS_MENU":
-		return MenuCredits, true
-	case "UPDATE_MENU":
-		return MenuUpdate, true
-	}
-	return MenuMain, false
-}
-
 // StateListener is a callback function invoked on state transitions.
 type StateListener func(GameState)
 
 // StateManager orchestrates game state transitions and system notifications.
 type StateManager struct {
-	Current   GameState
+	State     *gom.Signal[GameState]
+	UI        *UIManager
+	HUD       *HUD
+	Input     *systems.InputManager
 	isBlurred bool
-	listeners []StateListener
-	canvasEl  UIElement
+	canvasEl  dom.HTMLElement
 
-	CanPause      func() bool
-	onChangeState func(e UIEvent)
-	initialized   bool
+	CanPause func() bool
+	OnPause  func(bool)
 }
 
 // NewStateManager creates a new StateManager defaulting to StateMenu.
 func NewStateManager() *StateManager {
 	return &StateManager{
-		Current:   StateMenu,
+		State:     gom.NewSignal(StateMenu),
 		isBlurred: true,
-		listeners: make([]StateListener, 0),
 	}
 }
 
-// AddListener registers a callback invoked on each state change.
-func (s *StateManager) AddListener(fn StateListener) {
-	s.listeners = append(s.listeners, fn)
+// Current returns the active game state.
+func (s *StateManager) Current() GameState {
+	return s.State.Get()
+}
+
+// AddListener registers a callback invoked on each state change and returns an
+// unsubscribe function.
+func (s *StateManager) AddListener(fn StateListener) func() {
+	return s.State.Subscribe(fn)
+}
+
+// CanUseGameplayInput reports whether gameplay input is accepted.
+func (s *StateManager) CanUseGameplayInput() bool {
+	return s != nil && s.State.Get() == StateGame && !systems.GlobalConsole.IsVisible()
 }
 
 // Transition changes the current game state and invokes all listeners.
 func (s *StateManager) Transition(next GameState) {
-	if s.Current != next {
-		s.Current = next
+	if s.State.Get() != next {
 		isGame := next == StateGame
 
 		// Orchestrate systems
-		systems.GlobalInput.ToggleCursor(!isGame)
-		systems.GlobalInput.ToggleVirtualInput(isGame)
+		if s.Input != nil {
+			s.Input.ToggleCursor(!isGame)
+			s.Input.ToggleVirtualInput(isGame)
+		}
 		s.SetBlurred(!isGame)
 
-		if isGame {
-			engine.Pause(false)
-		} else if s.CanPause == nil || s.CanPause() {
-			engine.Pause(true)
+		if s.OnPause != nil {
+			if isGame {
+				s.OnPause(false)
+			} else if s.CanPause == nil || s.CanPause() {
+				s.OnPause(true)
+			}
 		}
 
-		if GlobalHUD != nil {
-			GlobalHUD.Toggle(isGame)
+		if s.HUD != nil {
+			s.HUD.Toggle(isGame)
 		}
 
-		for i := 0; i < len(s.listeners); i++ {
-			s.listeners[i](next)
-		}
+		s.State.Set(next)
 	}
 }
 
 // EnterMenu transitions to StateMenu and requests the menu overlay to show.
 func (s *StateManager) EnterMenu(menu MenuID) {
 	s.Transition(StateMenu)
-	if GlobalUI != nil {
-		GlobalUI.Show(menu)
+	if s.UI != nil {
+		s.UI.Show(menu)
 	}
 }
 
 // EnterGame transitions to StateGame and hides menu overlays.
 func (s *StateManager) EnterGame() {
 	s.Transition(StateGame)
-	if GlobalUI != nil {
-		GlobalUI.Hide()
+	if s.UI != nil {
+		s.UI.Hide()
 	}
 }
 
@@ -152,65 +145,25 @@ func (s *StateManager) SetBlurred(blurred bool) {
 	canvas := s.getCanvas()
 	if canvas != nil {
 		if blurred {
-			canvas.style.filter = "blur(8px)"
+			canvas.style.setProperty("filter", "blur(8px)")
 		} else {
-			canvas.style.filter = "blur(0px)"
+			canvas.style.setProperty("filter", "blur(0px)")
 		}
 	}
 }
 
-func (s *StateManager) getCanvas() UIElement {
+func (s *StateManager) getCanvas() dom.HTMLElement {
 	if s.canvasEl == nil && document != nil {
-		s.canvasEl = document.querySelector("canvas")
-		if s.canvasEl != nil {
-			s.canvasEl.style.transition = "filter 25ms linear"
+		el := document.querySelector("canvas")
+		if el != nil {
+			s.canvasEl = el.(dom.HTMLElement)
+			s.canvasEl.style.setProperty("transition", "filter 25ms linear")
 			if s.isBlurred {
-				s.canvasEl.style.filter = "blur(8px)"
+				s.canvasEl.style.setProperty("filter", "blur(8px)")
 			} else {
-				s.canvasEl.style.filter = "blur(0px)"
+				s.canvasEl.style.setProperty("filter", "blur(0px)")
 			}
 		}
 	}
 	return s.canvasEl
 }
-
-// Init registers the window changestate event listener.
-func (s *StateManager) Init() {
-	if window == nil || s.initialized {
-		return
-	}
-	s.onChangeState = func(e UIEvent) {
-		if e == nil || e.detail == nil {
-			return
-		}
-		stateStr := strings.ToUpper(e.detail.state)
-		if stateStr == "MENU" {
-			name := ""
-			if e.detail.menu != nil {
-				name = e.detail.menu
-			}
-			menu, ok := menuFromName(name)
-			if !ok && name != "" {
-				systems.GlobalConsole.Warn("[State] Unknown menu " + name + ", showing the main menu")
-			}
-			s.EnterMenu(menu)
-		} else if stateStr == "GAME" {
-			s.EnterGame()
-		}
-	}
-	window.addEventListener("changestate", s.onChangeState, false)
-	s.initialized = true
-}
-
-// Dispose removes the window changestate listener.
-func (s *StateManager) Dispose() {
-	if window == nil || !s.initialized {
-		return
-	}
-	window.removeEventListener("changestate", s.onChangeState, false)
-	s.onChangeState = nil
-	s.initialized = false
-}
-
-// GlobalState is the singleton state manager.
-var GlobalState = NewStateManager()

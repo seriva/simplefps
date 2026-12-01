@@ -1,8 +1,9 @@
 package main
 
 import (
+	"time"
+
 	"./engine"
-	"./engine/assets"
 	"./engine/systems"
 	"./game"
 	"js:./interop.d.ts"
@@ -12,35 +13,30 @@ import (
 // skybox, weapons, pickups, sounds) are resident for every map.
 var coreResources = []string{"resources.list"}
 
-// initEngine wraps the callback-based engine.Init in a Promise.
-func initEngine() any {
-	return Reflect.construct(Promise, []any{func(resolve any, reject any) {
-		engine.Init(func() { resolve(nil) })
-	}})
-}
-
-func sleep(ms int) any {
-	return Reflect.construct(Promise, []any{func(resolve any, reject any) {
-		setTimeout(func() { resolve(nil) }, ms)
+// initEngine wraps the callback-based eng.Init in a Promise.
+func initEngine(eng *engine.Engine) any {
+	return Reflect.construct(Promise, []any{func(resolve func(any), reject any) {
+		eng.Init(func() { resolve(nil) })
 	}})
 }
 
 async func boot() any {
 	systems.ActiveSettings.Load()
 	systems.GlobalConsole.Mount()
-	game.GlobalUI.OnSettingsChanged = func() {
-		engine.ApplySettings()
-	}
-	game.GlobalUI.Mount()
-	game.GlobalHUD.Mount(systems.ActiveSettings.IsMobile)
-	game.GlobalLoading.Mount()
-	game.GlobalLoading.Toggle(true)
 
-	await initEngine()
-	if engine.GetBackend() == nil {
-		// engine.Init already logged the failure; stop before touching GPU resources.
-		game.GlobalLoading.Toggle(false)
-		game.GlobalUI.ShowDialog(
+	eng := engine.New()
+	app := game.NewApp(eng)
+	app.UI.OnSettingsChanged = func() {
+		eng.ApplySettings()
+	}
+	app.Mount(systems.ActiveSettings.IsMobile)
+	app.Loading.Toggle(true)
+
+	await initEngine(eng)
+	if eng.GetBackend() == nil {
+		// eng.Init already logged the failure; stop before touching GPU resources.
+		app.Loading.Toggle(false)
+		app.UI.ShowDialog(
 			game.Translate("RENDERER"),
 			game.Translate("WEBGPU_REQUIRED"),
 			func() {
@@ -52,38 +48,37 @@ async func boot() any {
 		)
 		return nil
 	}
-	systems.GlobalInput.Attach()
+	eng.Input.Attach()
 
-	assets.GlobalResources.Init(engine.GetBackend())
-	await assets.GlobalResources.Load(coreResources)
-	engine.DirtTexture = assets.GlobalResources.GetTexture("system/dirt.webp")
+	eng.Resources.Init(eng.GetBackend())
+	await eng.Resources.Load(coreResources)
+	eng.DirtTexture = eng.Resources.GetTexture("system/dirt.webp")
 
-	g := game.NewDefaultGame()
+	g := app.NewDefaultGame()
 	ok := await g.Load("demo")
 	if !ok {
 		systems.GlobalConsole.Error("Critical Game Initialization Failure: arena failed to load")
 		return nil
 	}
 	// Networking keeps ticking while the engine is paused.
-	engine.SetCallbacks(
+	eng.SetCallbacks(
 		func(dt float32) { g.Update(dt) },
 		func(dt float32) { g.Multiplayer.Update(dt / 1000) },
 	)
 
 	g.Controls.Init()
-	game.GlobalState.Init()
 	g.Init()
-	game.GlobalUpdate.Init()
+	app.Update.Init()
 
 	// Render one frame behind the blur before revealing the menu.
-	game.GlobalState.EnterGame()
-	if err := engine.Start(); err != nil {
-		game.GlobalLoading.Toggle(false)
+	app.State.EnterGame()
+	if err := eng.Start(); err != nil {
+		app.Loading.Toggle(false)
 		return nil
 	}
-	await sleep(100)
-	game.GlobalLoading.Toggle(false)
-	game.GlobalState.EnterMenu(game.MenuMain)
+	await time.Sleep(100 * time.Millisecond)
+	app.Loading.Toggle(false)
+	app.State.EnterMenu(game.MenuMain)
 	return nil
 }
 

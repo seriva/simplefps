@@ -1,6 +1,7 @@
 package systems
 
 import (
+	"gofront/dom"
 	"testing"
 
 	"js:./interop.d.ts"
@@ -97,17 +98,18 @@ func TestInputAttachDispatch(t *testing.T) {
 		return
 	}
 	// JSDOM (--dom): real events must flow through the registered listeners.
-	down := Reflect.construct(window.KeyboardEvent, []any{"keydown", map[string]any{"keyCode": 87}})
+	we := any(window).(WindowEvents)
+	down := Reflect.construct(we.KeyboardEvent, []any{"keydown", map[string]any{"keyCode": 87}}).(dom.Event)
 	window.dispatchEvent(down)
 	if !im.IsDown(87) {
 		t.Error("keydown event should mark key 87 down")
 	}
-	up := Reflect.construct(window.KeyboardEvent, []any{"keyup", map[string]any{"keyCode": 87}})
+	up := Reflect.construct(we.KeyboardEvent, []any{"keyup", map[string]any{"keyCode": 87}}).(dom.Event)
 	window.dispatchEvent(up)
 	if im.IsDown(87) {
 		t.Error("keyup event should mark key 87 up")
 	}
-	move := Reflect.construct(window.MouseEvent, []any{"mousemove", map[string]any{"movementX": 4, "movementY": -2}})
+	move := Reflect.construct(we.MouseEvent, []any{"mousemove", map[string]any{"movementX": 4, "movementY": -2}}).(dom.Event)
 	window.dispatchEvent(move)
 	im.Update()
 	m := im.CursorMovement()
@@ -168,7 +170,7 @@ func TestVirtualInputToggle(t *testing.T) {
 
 	// Desktop mode (default): virtual input should be a no-op.
 	im.ToggleVirtualInput(true)
-	if im.virtualInputEl != nil {
+	if im.virtualMounted {
 		t.Error("ToggleVirtualInput should be a no-op on desktop")
 	}
 
@@ -178,24 +180,36 @@ func TestVirtualInputToggle(t *testing.T) {
 	defer func() { ActiveSettings.IsMobile = origMobile }()
 
 	// Without DOM, MountVirtualInput should be safe.
+	if document != nil {
+		document.body.innerHTML = ""
+	}
 	im.MountVirtualInput()
-	if document == nil && im.virtualInputEl != nil {
-		t.Error("MountVirtualInput should not set virtualInputEl without DOM")
+	if document == nil && im.virtualMounted {
+		t.Error("MountVirtualInput should not mount without DOM")
 	}
 
 	if document != nil {
 		im.MountVirtualInput()
-		if im.virtualInputEl == nil {
-			t.Error("Expected virtualInputEl after MountVirtualInput in DOM mode")
+		if !im.virtualMounted {
+			t.Error("Expected virtualMounted after MountVirtualInput in DOM mode")
+		}
+		el := document.getElementById("input")
+		if el == nil {
+			t.Fatal("Expected #input element after MountVirtualInput")
+		}
+		if el.classList.contains("visible") {
+			t.Error("Expected #input to start without visible class")
 		}
 
 		im.ToggleVirtualInput(true)
-		classes := im.virtualInputEl.className.(string)
-		if classes == "" {
+		if !el.classList.contains("visible") {
 			t.Error("Expected visible class on virtual input element")
 		}
 
 		im.ToggleVirtualInput(false)
+		if el.classList.contains("visible") {
+			t.Error("Expected visible class removed after ToggleVirtualInput(false)")
+		}
 
 		// Full mobile markup must be present (styles come from app/style.css).
 		for _, id := range []string{"look", "cursor", "joystick-base", "joystick-stick", "btn-shoot", "btn-jump"} {

@@ -1,6 +1,10 @@
 package systems
 
-import "testing"
+import (
+	"testing"
+
+	"js:../../dependencies/peerjs.d.ts"
+)
 
 // fakeConn mimics the PeerJS DataConnection surface used by Network.
 type fakeConn struct {
@@ -19,10 +23,22 @@ func (c *fakeConn) on(event string, handler any) { c.handlers[event] = handler }
 func (c *fakeConn) send(data any)                { c.sent = append(c.sent, data) }
 func (c *fakeConn) close()                       { c.closed = true }
 
+func callHandler(h any, arg any) {
+	switch fn := h.(type) {
+	case func():
+		fn()
+	case func(any):
+		fn(arg)
+	case func(string):
+		fn(arg.(string))
+	case func(PeerDataConnection):
+		fn(arg.(PeerDataConnection))
+	}
+}
+
 func (c *fakeConn) emit(event string, arg any) {
-	h := c.handlers[event]
-	if h != nil {
-		h(arg)
+	if h := c.handlers[event]; h != nil {
+		callHandler(h, arg)
 	}
 }
 
@@ -49,9 +65,8 @@ func (p *fakePeer) connect(peerID string, options any) any {
 }
 
 func (p *fakePeer) emit(event string, arg any) {
-	h := p.handlers[event]
-	if h != nil {
-		h(arg)
+	if h := p.handlers[event]; h != nil {
+		callHandler(h, arg)
 	}
 }
 
@@ -172,8 +187,9 @@ async func TestNetworkHostRelaysPositionsAndBroadcasts(t *testing.T) {
 	if len(c1.sent) != 1 || len(c2.sent) != 0 {
 		t.Fatalf("broadcast reached %d/%d connections", len(c1.sent), len(c2.sent))
 	}
-	pkt := c1.sent[0]
-	if pkt["type"] != NetMsgState || pkt.payload != state {
+	pkt := c1.sent[0].(map[string]any)
+	gotPayload, ok := pkt["payload"].(map[string]any)
+	if pkt["type"] != NetMsgState || !ok || gotPayload["players"] == nil {
 		t.Error("broadcast packet must wrap the state in a STATE message")
 	}
 
@@ -223,7 +239,13 @@ async func TestNetworkClientConnectsAndSendsPositions(t *testing.T) {
 
 	pos := map[string]any{"pos": []float64{1, 2, 3}}
 	n.SendPosition(pos)
-	if len(conn.sent) != 1 || conn.sent[0]["type"] != NetMsgPosition || conn.sent[0].payload != pos {
+	if len(conn.sent) != 1 {
+		t.Fatalf("expected 1 sent packet, got %d", len(conn.sent))
+	}
+	posPkt := conn.sent[0].(map[string]any)
+	gotPosPayload, ok := posPkt["payload"].(map[string]any)
+	gotPos, hasPos := gotPosPayload["pos"].([]float64)
+	if posPkt["type"] != NetMsgPosition || !ok || !hasPos || len(gotPos) != 3 || gotPos[0] != 1 || gotPos[1] != 2 || gotPos[2] != 3 {
 		t.Error("SendPosition must wrap the payload in a POS message")
 	}
 
@@ -240,7 +262,8 @@ async func TestNetworkClientConnectsAndSendsPositions(t *testing.T) {
 	}
 	state := map[string]any{"players": []any{}}
 	conn.emit("data", map[string]any{"type": NetMsgState, "payload": state})
-	if gotState != state {
+	gotStateMap, ok := gotState.(map[string]any)
+	if !ok || gotStateMap["players"] == nil {
 		t.Error("STATE payload not relayed to OnStateUpdate")
 	}
 
@@ -258,7 +281,7 @@ async func TestNetworkClientConnectFailsOnError(t *testing.T) {
 	pending := n.Connect("host-1")
 	fp.emit("open", "client-x")
 	conn := fp.outgoing[0]
-	if n.connectTimer == nil {
+	if n.connectTimer == 0 {
 		t.Fatal("connect must arm the timeout")
 	}
 	conn.emit("error", "refused")
@@ -266,7 +289,7 @@ async func TestNetworkClientConnectFailsOnError(t *testing.T) {
 	if ok := await pending; ok {
 		t.Error("connection error must resolve false")
 	}
-	if n.connectTimer != nil {
+	if n.connectTimer != 0 {
 		t.Error("settling must clear the timeout")
 	}
 
@@ -278,7 +301,7 @@ async func TestNetworkClientConnectFailsOnError(t *testing.T) {
 	pending2 := n2.Connect("host-1")
 	fp2.emit("open", "client-x")
 	fp2.emit("error", "peer-unavailable")
-	if ok := await pending2; ok || n2.connectTimer != nil {
+	if ok := await pending2; ok || n2.connectTimer != 0 {
 		t.Error("peer error must resolve false and clear the timeout")
 	}
 
@@ -289,7 +312,7 @@ async func TestNetworkClientConnectFailsOnError(t *testing.T) {
 	n3.Connect("host-1")
 	fp3.emit("open", "client-x")
 	n3.Disconnect()
-	if n3.connectTimer != nil || !fp3.destroyed {
+	if n3.connectTimer != 0 || !fp3.destroyed {
 		t.Error("Disconnect while connecting must clear the timeout")
 	}
 }
