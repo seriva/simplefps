@@ -338,7 +338,7 @@ func (im *InputManager) bindActionButton(el dom.HTMLElement, eventName string) {
 	release := func() {
 		el.classList.remove("pressed")
 	}
-	el.addEventListener("touchstart", func(ev any) {
+	el.addEventListener("touchstart", func(ev dom.Event) {
 		ev.preventDefault()
 		ev.stopPropagation()
 		el.classList.add("pressed")

@@ -2,7 +2,6 @@ package game
 
 import (
 	"../engine/mathx"
-	"js:./interop.d.ts"
 )
 
 // IsVec3 reports whether v is a JS array-like holding at least three finite

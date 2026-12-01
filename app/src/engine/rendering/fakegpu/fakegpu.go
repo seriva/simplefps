@@ -2,7 +2,7 @@
 // the calls the rendering package makes (pipelines, bind groups, draws,
 // dispatches, buffer writes) so unit tests can assert on them without a
 // browser. Method and field names are lowercase on purpose: the rendering
-// package calls them through the WebGPU-shaped interfaces in interop.d.ts,
+// package calls them through the gofront/webgpu interfaces,
 // which compile to plain JS property access.
 package fakegpu
 

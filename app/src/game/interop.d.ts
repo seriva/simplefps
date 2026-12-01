@@ -1,9 +1,7 @@
-// Minimal declarations for browser/Node globals GoFront does not predeclare.
+// Minimal declarations for browser globals GoFront does not predeclare.
 declare namespace Reflect {
 	function construct(target: any, args: any[]): any;
 }
-declare var globalThis: any;
-declare var process: any;
 
 // Event constructors exposed on window (needed under jsdom where globalThis
 // holds Node's Event rather than the jsdom window's).

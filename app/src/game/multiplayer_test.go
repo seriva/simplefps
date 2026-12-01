@@ -1,13 +1,13 @@
 package game
 
 import (
+	"math"
 	"testing"
 
 	"../engine/mathx"
 	"../engine/scene"
 	"../engine/systems"
 	"js:../dependencies/peerjs.d.ts"
-	"js:./interop.d.ts"
 )
 
 // ---------------------------------------------------------------------------
@@ -110,7 +110,7 @@ func TestIsVec3(t *testing.T) {
 	if IsVec3(nil) || IsVec3([]float64{1, 2}) || IsVec3("abc") || IsVec3(42) {
 		t.Error("short, non-array or non-numeric values must be rejected")
 	}
-	var nan any = globalThis.NaN
+	var nan any = math.NaN()
 	if IsVec3([]any{1, nan, 3}) || IsVec3([]any{1, "2", 3}) || IsVec3([]any{nil, 2, 3}) {
 		t.Error("non-finite or non-number components must be rejected")
 	}

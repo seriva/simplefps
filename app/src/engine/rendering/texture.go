@@ -1,9 +1,8 @@
 package rendering
 
 import (
+	"gofront/dom"
 	"gofront/webgpu"
-
-	"js:./interop.d.ts"
 )
 
 // DefaultAnisotropy defines the anisotropic filtering level applied to textures.
@@ -176,29 +175,26 @@ func (t *Texture) UploadImage(image any, w, h int) {
 	t.GenerateMipmaps()
 }
 
-// LoadImageTexture decodes a Blob via an Image element and uploads it.
+// LoadImageTexture decodes a Blob via createImageBitmap and uploads it.
 func (t *Texture) LoadImageTexture(imageData any) {
-	if Image == nil || URL == nil {
+	if window == nil || window.createImageBitmap == nil {
 		return
 	}
-	urlAPI := any(URL).(ObjectURLAPI)
-	img := Reflect.construct(Image, []any{})
-	img.onload = func() {
-		if t.backend == nil {
+	window.createImageBitmap(imageData).then(func(bm dom.ImageBitmap) {
+		if bm == nil {
 			return
 		}
-		t.UploadImage(img, img.width.(int), img.height.(int))
-		if DefaultAnisotropy > 1 {
-			t.anisotropy = DefaultAnisotropy
+		if t.backend != nil {
+			t.UploadImage(bm, bm.width, bm.height)
+			if DefaultAnisotropy > 1 {
+				t.anisotropy = DefaultAnisotropy
+			}
+			t.rebuildSampler()
 		}
-		t.rebuildSampler()
-		if URL != nil && urlAPI.revokeObjectURL != nil {
-			urlAPI.revokeObjectURL(img.src.(string))
+		if bm.close != nil {
+			bm.close()
 		}
-	}
-	if URL != nil && urlAPI.createObjectURL != nil {
-		img.src = urlAPI.createObjectURL(imageData)
-	}
+	})
 }
 
 // SpriteBindGroup returns the (sampler, view) bind group for the billboard

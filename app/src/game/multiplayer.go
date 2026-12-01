@@ -4,7 +4,6 @@ import (
 	"../engine/mathx"
 	"../engine/scene"
 	"../engine/systems"
-	"js:./interop.d.ts"
 )
 
 // peerState is the host's record of one client's last reported transform.

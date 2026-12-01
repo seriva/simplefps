@@ -10,7 +10,6 @@ import (
 	"../engine/rendering"
 	"../engine/scene"
 	"../engine/systems"
-	"js:./interop.d.ts"
 )
 
 func approx(a, b, eps float32) bool {

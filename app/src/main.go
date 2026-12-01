@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"./engine"
 	"./engine/assets"
 	"./engine/systems"
@@ -16,12 +18,6 @@ var coreResources = []string{"resources.list"}
 func initEngine() any {
 	return Reflect.construct(Promise, []any{func(resolve func(any), reject any) {
 		engine.Init(func() { resolve(nil) })
-	}})
-}
-
-func sleep(ms int) any {
-	return Reflect.construct(Promise, []any{func(resolve func(any), reject any) {
-		setTimeout(func() { resolve(nil) }, ms)
 	}})
 }
 
@@ -81,7 +77,7 @@ async func boot() any {
 		game.GlobalLoading.Toggle(false)
 		return nil
 	}
-	await sleep(100)
+	await time.Sleep(100 * time.Millisecond)
 	game.GlobalLoading.Toggle(false)
 	game.GlobalState.EnterMenu(game.MenuMain)
 	return nil

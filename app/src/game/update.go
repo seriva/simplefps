@@ -2,7 +2,6 @@ package game
 
 import (
 	"../engine/systems"
-	"js:./interop.d.ts"
 )
 
 // UpdateManager registers the service worker and surfaces new versions
