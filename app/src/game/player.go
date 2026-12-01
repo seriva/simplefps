@@ -59,5 +59,3 @@ func (p *PlayerState) Reset() {
 	p.notify()
 }
 
-// GlobalPlayer is the local player.
-var GlobalPlayer = NewPlayerState()

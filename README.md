@@ -41,7 +41,7 @@ app/
 │   │   ├── physics/      # package physics (WASM): FPS controller, dynamic bodies
 │   │   ├── rendering/    # package rendering: WebGPU backend, renderer, passes, pipelines, materials
 │   │   │   ├── shaders/  # WGSL shaders & shared headers embedded via //go:embed (wgsl.go)
-│   │   │   └── fakegpu/  # package fakegpu: in-memory GPUDevice recorder for headless tests
+│   │   │   └── fakegpu/  # package fakegpu: in-memory webgpu.Device recorder for headless tests
 │   │   ├── scene/        # package scene: entities, culling, light grid, draw lists for the renderer
 │   │   └── systems/      # package systems: camera, settings, input, audio, console, network
 │   └── game/             # package game: state machine, weapons, projectiles, pickups, arena,

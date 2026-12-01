@@ -136,7 +136,7 @@ func TestIsVec3(t *testing.T) {
 func TestRemotePlayerEasesAndDestroys(t *testing.T) {
 	s, _ := newTestScene()
 	start := mathx.Vec3{X: 0, Y: 10, Z: 0}
-	rp := NewRemotePlayer(s, "p1", &start)
+	rp := NewRemotePlayer(s, nil, "p1", &start)
 	if meshCount(s) != 1 || !rp.Entity.Base.CastShadow {
 		t.Fatal("remote player must add a shadow-casting mesh entity")
 	}

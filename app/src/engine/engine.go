@@ -5,16 +5,38 @@ import (
 	"gofront/dom"
 	"strconv"
 
+	"./assets"
 	"./physics"
 	"./rendering"
 	"./systems"
 )
 
-var (
+// ErrNoScene is returned by Start when Scene is unset.
+var ErrNoScene = errors.New("engine: Start called without a Scene")
+
+const noRenderer = "no renderer"
+
+// Engine owns the rendering backend, renderer, camera, input, stats overlay,
+// resource manager, and main animation loop.
+type Engine struct {
+	Camera    *systems.Camera
+	Renderer  *rendering.Renderer
+	Backend   *rendering.Backend
+	Input     *systems.InputManager
+	Stats     *systems.StatsOverlay
+	Resources *assets.ResourceManager
+
+	// Scene is the SceneSource rendered each frame. Game code sets it
+	// before Start; the renderer never runs without one.
+	Scene rendering.SceneSource
+
+	// DirtTexture is the lens-dirt overlay handed to the post-processing pass.
+	DirtTexture *rendering.Texture
+
 	gameUpdate   func(dt float32)
 	alwaysUpdate func(dt float32)
-	paused       = false
-	initialized  = false
+	paused       bool
+	initialized  bool
 
 	lastTime  float64
 	frameTime float32
@@ -22,30 +44,27 @@ var (
 
 	resizeListener func(dom.Event)
 
-	ActiveCamera   *systems.Camera
-	ActiveRenderer *rendering.Renderer
-	CurrentBackend *rendering.Backend
-
-	// ActiveScene is the SceneSource rendered each frame. Game code sets it
-	// before Start; the renderer never runs without one.
-	ActiveScene rendering.SceneSource
-
-	// DirtTexture is the lens-dirt overlay handed to the post-processing pass.
-	DirtTexture *rendering.Texture
-
 	// renderOptions is refilled from ActiveSettings once per frame by
 	// RenderFrame; it is the only path settings take into the renderer.
-	renderOptions = &rendering.RenderOptions{}
-	cameraView    = &rendering.CameraView{}
-
-	// ErrNoScene is returned by Start when ActiveScene is unset.
-	ErrNoScene = errors.New("engine: Start called without an ActiveScene")
+	renderOptions *rendering.RenderOptions
+	cameraView    *rendering.CameraView
 
 	lastAppliedRenderScale float32
 	lastAppliedDoFSR       bool
 	lastAppliedCanvasW     int
 	lastAppliedCanvasH     int
-)
+}
+
+// New creates an uninitialised Engine with fresh Input, Stats, and Resources.
+func New() *Engine {
+	return &Engine{
+		Input:         systems.NewInputManager(),
+		Stats:         systems.NewStatsOverlay(),
+		Resources:     assets.NewResourceManager(),
+		renderOptions: &rendering.RenderOptions{},
+		cameraView:    &rendering.CameraView{},
+	}
+}
 
 // InitBackend initialises the WebGPU backend, reporting whether initialisation succeeded.
 func InitBackend(onReady func(backend *rendering.Backend, ok bool)) {
@@ -64,45 +83,45 @@ func InitBackend(onReady func(backend *rendering.Backend, ok bool)) {
 }
 
 // Resize updates viewport dimensions on backend, camera, and renderer.
-func Resize() {
-	if !initialized || CurrentBackend == nil {
+func (e *Engine) Resize() {
+	if !e.initialized || e.Backend == nil {
 		return
 	}
-	syncBackendSettings()
-	lastAppliedRenderScale = systems.ActiveSettings.RenderScale
-	lastAppliedDoFSR = systems.ActiveSettings.DoFSR
-	lastAppliedCanvasW = CurrentBackend.GetNativeWidth()
-	lastAppliedCanvasH = CurrentBackend.GetNativeHeight()
-	CurrentBackend.Resize()
-	if ActiveCamera != nil {
-		ActiveCamera.UpdateProjection(CurrentBackend.GetAspectRatio())
+	e.syncBackendSettings()
+	e.lastAppliedRenderScale = systems.ActiveSettings.RenderScale
+	e.lastAppliedDoFSR = systems.ActiveSettings.DoFSR
+	e.lastAppliedCanvasW = e.Backend.GetNativeWidth()
+	e.lastAppliedCanvasH = e.Backend.GetNativeHeight()
+	e.Backend.Resize()
+	if e.Camera != nil {
+		e.Camera.UpdateProjection(e.Backend.GetAspectRatio())
 	}
-	if ActiveRenderer != nil {
-		ActiveRenderer.Resize(CurrentBackend.GetWidth(), CurrentBackend.GetHeight(), systems.ActiveSettings.DoFSR)
+	if e.Renderer != nil {
+		e.Renderer.Resize(e.Backend.GetWidth(), e.Backend.GetHeight(), systems.ActiveSettings.DoFSR)
 	}
 }
 
 // ApplySettings synchronizes live settings across engine systems, backend, and renderer.
-func ApplySettings() {
-	if !initialized {
+func (e *Engine) ApplySettings() {
+	if !e.initialized {
 		return
 	}
-	if systems.GlobalStats != nil && systems.GlobalStats.IsVisible() != systems.ActiveSettings.ShowStats {
-		systems.GlobalStats.Toggle(systems.ActiveSettings.ShowStats)
+	if e.Stats != nil && e.Stats.IsVisible() != systems.ActiveSettings.ShowStats {
+		e.Stats.Toggle(systems.ActiveSettings.ShowStats)
 	}
-	if CurrentBackend != nil {
-		w := CurrentBackend.GetNativeWidth()
-		h := CurrentBackend.GetNativeHeight()
+	if e.Backend != nil {
+		w := e.Backend.GetNativeWidth()
+		h := e.Backend.GetNativeHeight()
 		s := systems.ActiveSettings
-		if s.RenderScale != lastAppliedRenderScale || s.DoFSR != lastAppliedDoFSR || w != lastAppliedCanvasW || h != lastAppliedCanvasH {
-			Resize()
+		if s.RenderScale != e.lastAppliedRenderScale || s.DoFSR != e.lastAppliedDoFSR || w != e.lastAppliedCanvasW || h != e.lastAppliedCanvasH {
+			e.Resize()
 		}
 	}
 }
 
 // Init initialises the GPU backend, then sets up pipelines, geometry
 // primitives, camera, and renderer. onReady fires once initialisation finishes.
-func Init(onReady func()) {
+func (e *Engine) Init(onReady func()) {
 	InitBackend(func(backend *rendering.Backend, ok bool) {
 		if !ok || backend == nil {
 			if systems.GlobalConsole != nil {
@@ -113,7 +132,7 @@ func Init(onReady func()) {
 			}
 			return
 		}
-		InitWithBackend(backend)
+		e.InitWithBackend(backend)
 		if onReady != nil {
 			onReady()
 		}
@@ -121,40 +140,40 @@ func Init(onReady func()) {
 }
 
 // InitWithBackend sets up the engine with a pre-created, ready Backend.
-func InitWithBackend(backend *rendering.Backend) {
-	CurrentBackend = backend
-	syncBackendSettings()
+func (e *Engine) InitWithBackend(backend *rendering.Backend) {
+	e.Backend = backend
+	e.syncBackendSettings()
 
-	ActiveCamera = systems.NewCamera()
+	e.Camera = systems.NewCamera()
 
-	ActiveRenderer = rendering.NewRenderer(CurrentBackend)
-	ActiveRenderer.Init(CurrentBackend.GetWidth(), CurrentBackend.GetHeight(), systems.ActiveSettings.DoFSR)
-	initialized = true
+	e.Renderer = rendering.NewRenderer(e.Backend)
+	e.Renderer.Init(e.Backend.GetWidth(), e.Backend.GetHeight(), systems.ActiveSettings.DoFSR)
+	e.initialized = true
 
-	if window != nil && window.addEventListener != nil && resizeListener == nil {
-		resizeListener = func(evt dom.Event) { Resize() }
-		window.addEventListener("resize", resizeListener)
+	if window != nil && window.addEventListener != nil && e.resizeListener == nil {
+		e.resizeListener = func(evt dom.Event) { e.Resize() }
+		window.addEventListener("resize", e.resizeListener)
 	}
-	systems.GlobalConsole.RegisterCmd("rscale", rscaleCmd)
-	systems.GlobalConsole.RegisterCmd("stats", statsCmd)
+	systems.GlobalConsole.RegisterCmd("rscale", e.rscaleCmd)
+	systems.GlobalConsole.RegisterCmd("stats", e.statsCmd)
 	systems.GlobalConsole.RegisterCmd("settings", settingsCmd)
 	systems.GlobalConsole.RegisterCmd("sstore", sstoreCmd)
 	systems.GlobalConsole.RegisterCmd("tnc", tncCmd)
-	RegisterDebugCommands()
-	systems.GlobalStats.Mount()
+	e.RegisterDebugCommands()
+	e.Stats.Mount()
 	if systems.ActiveSettings.ShowStats {
-		systems.GlobalStats.Toggle(true)
+		e.Stats.Toggle(true)
 	}
 
-	Resize()
+	e.Resize()
 }
 
 // statsCmd toggles the debug stats overlay.
-func statsCmd(args []string) string {
-	show := !systems.GlobalStats.IsVisible()
+func (e *Engine) statsCmd(args []string) string {
+	show := !e.Stats.IsVisible()
 	systems.ActiveSettings.ShowStats = show
 	systems.ActiveSettings.Save()
-	if systems.GlobalStats.Toggle(show) {
+	if e.Stats.Toggle(show) {
 		return "stats on"
 	}
 	return "stats off"
@@ -180,39 +199,37 @@ func tncCmd(args []string) string {
 }
 
 // RegisterDebugCommands registers the debug overlay toggles (tbv, twf, tlv,
-// tsk) on the global console. They flip ActiveRenderer.Debug at call time.
-func RegisterDebugCommands() {
+// tsk) on the global console. They flip e.Renderer.Debug at call time.
+func (e *Engine) RegisterDebugCommands() {
 	c := systems.GlobalConsole
 	c.RegisterCmd("tbv", func(args []string) string {
-		if ActiveRenderer == nil {
+		if e.Renderer == nil {
 			return noRenderer
 		}
-		return toggleDebug("bounding volumes", &ActiveRenderer.Debug.ShowBoundingVolumes)
+		return toggleDebug("bounding volumes", &e.Renderer.Debug.ShowBoundingVolumes)
 	})
 	c.RegisterCmd("twf", func(args []string) string {
-		if ActiveRenderer == nil {
+		if e.Renderer == nil {
 			return noRenderer
 		}
-		return toggleDebug("wireframes", &ActiveRenderer.Debug.ShowWireframes)
+		return toggleDebug("wireframes", &e.Renderer.Debug.ShowWireframes)
 	})
 	c.RegisterCmd("tlv", func(args []string) string {
-		if ActiveRenderer == nil {
+		if e.Renderer == nil {
 			return noRenderer
 		}
-		return toggleDebug("light volumes", &ActiveRenderer.Debug.ShowLightVolumes)
+		return toggleDebug("light volumes", &e.Renderer.Debug.ShowLightVolumes)
 	})
 	c.RegisterCmd("tsk", func(args []string) string {
-		if ActiveRenderer == nil {
+		if e.Renderer == nil {
 			return noRenderer
 		}
-		return toggleDebug("skeleton", &ActiveRenderer.Debug.ShowSkeleton)
+		return toggleDebug("skeleton", &e.Renderer.Debug.ShowSkeleton)
 	})
 }
 
-const noRenderer = "no renderer"
-
 // toggleDebug flips the live debug option behind flag and reports the new state.
-// Callers check ActiveRenderer first: taking &ActiveRenderer.Debug.X needs it.
+// Callers check e.Renderer first: taking &e.Renderer.Debug.X needs it.
 func toggleDebug(name string, flag *bool) string {
 	*flag = !*flag
 	if *flag {
@@ -222,7 +239,7 @@ func toggleDebug(name string, flag *bool) string {
 }
 
 // rscaleCmd sets the render scale (0.2..1) and reallocates render targets.
-func rscaleCmd(args []string) string {
+func (e *Engine) rscaleCmd(args []string) string {
 	if len(args) == 0 {
 		return "rscale " + strconv.FormatFloat(float64(systems.ActiveSettings.RenderScale), 'f', 2, 32)
 	}
@@ -238,175 +255,175 @@ func rscaleCmd(args []string) string {
 	}
 	systems.ActiveSettings.RenderScale = float32(v)
 	systems.ActiveSettings.Save()
-	ApplySettings()
+	e.ApplySettings()
 	return "rscale set to " + strconv.FormatFloat(v, 'f', 2, 32)
 }
 
 // syncBackendSettings pushes RenderScale/DoFSR from Settings into the backend.
-func syncBackendSettings() {
+func (e *Engine) syncBackendSettings() {
 	s := systems.ActiveSettings
-	if CurrentBackend != nil {
-		CurrentBackend.RenderScale = s.RenderScale
-		CurrentBackend.DoFSR = s.DoFSR
+	if e.Backend != nil {
+		e.Backend.RenderScale = s.RenderScale
+		e.Backend.DoFSR = s.DoFSR
 	}
 }
 
 // Pause pauses or unpauses gameplay simulation.
-func Pause(p bool) {
-	paused = p
+func (e *Engine) Pause(p bool) {
+	e.paused = p
 }
 
 // IsPaused returns whether gameplay simulation is currently paused.
-func IsPaused() bool {
-	return paused
+func (e *Engine) IsPaused() bool {
+	return e.paused
 }
 
 // SetCallbacks registers game tick and always-update (multiplayer) callbacks.
-func SetCallbacks(update func(dt float32), always func(dt float32)) {
-	gameUpdate = update
-	alwaysUpdate = always
+func (e *Engine) SetCallbacks(update func(dt float32), always func(dt float32)) {
+	e.gameUpdate = update
+	e.alwaysUpdate = always
 }
 
 // FrameStep executes a single tick of input, callbacks, and camera updates.
-func FrameStep(now float64) {
-	if lastTime == 0.0 {
-		lastTime = now
+func (e *Engine) FrameStep(now float64) {
+	if e.lastTime == 0.0 {
+		e.lastTime = now
 	}
-	dt := float32(now - lastTime)
+	dt := float32(now - e.lastTime)
 	if dt > 100.0 {
 		dt = 100.0
 	}
-	lastTime = now
-	frameTime = dt
+	e.lastTime = now
+	e.frameTime = dt
 
-	systems.GlobalInput.Update()
+	e.Input.Update()
 
-	if alwaysUpdate != nil {
-		alwaysUpdate(dt)
+	if e.alwaysUpdate != nil {
+		e.alwaysUpdate(dt)
 	}
-	if !paused && gameUpdate != nil {
+	if !e.paused && e.gameUpdate != nil {
 		// The game tick refreshes the camera itself before culling.
-		gameUpdate(dt)
-	} else if ActiveCamera != nil {
-		ActiveCamera.Update()
+		e.gameUpdate(dt)
+	} else if e.Camera != nil {
+		e.Camera.Update()
 	}
 }
 
 // syncRenderOptions copies the live Settings into the per-frame RenderOptions.
-func syncRenderOptions() {
+func (e *Engine) syncRenderOptions() {
 	s := systems.ActiveSettings
-	renderOptions.ProceduralDetail = s.ProceduralDetail
-	renderOptions.LightBlurIterations = s.LightBlurIterations
-	renderOptions.EmissiveIterations = s.EmissiveIteration
-	renderOptions.EmissiveOffset = s.EmissiveOffset
-	renderOptions.EmissiveMult = s.EmissiveMult
-	renderOptions.Gamma = s.Gamma
-	renderOptions.DoDirt = s.DoDirt
-	renderOptions.DirtIntensity = s.DirtIntensity
-	renderOptions.ShadowIntensity = s.ShadowIntensity
-	renderOptions.DoFSR = s.DoFSR
-	renderOptions.FsrSharpness = s.FsrSharpness
-	renderOptions.Dirt = DirtTexture
+	e.renderOptions.ProceduralDetail = s.ProceduralDetail
+	e.renderOptions.LightBlurIterations = s.LightBlurIterations
+	e.renderOptions.EmissiveIterations = s.EmissiveIteration
+	e.renderOptions.EmissiveOffset = s.EmissiveOffset
+	e.renderOptions.EmissiveMult = s.EmissiveMult
+	e.renderOptions.Gamma = s.Gamma
+	e.renderOptions.DoDirt = s.DoDirt
+	e.renderOptions.DirtIntensity = s.DirtIntensity
+	e.renderOptions.ShadowIntensity = s.ShadowIntensity
+	e.renderOptions.DoFSR = s.DoFSR
+	e.renderOptions.FsrSharpness = s.FsrSharpness
+	e.renderOptions.Dirt = e.DirtTexture
 }
 
 // RenderFrame renders one frame with the active camera, scene and settings.
-func RenderFrame(timeSeconds float32) {
-	if ActiveRenderer == nil || ActiveCamera == nil || ActiveScene == nil {
+func (e *Engine) RenderFrame(timeSeconds float32) {
+	if e.Renderer == nil || e.Camera == nil || e.Scene == nil {
 		return
 	}
-	cameraView.Position = ActiveCamera.Position
-	cameraView.View = ActiveCamera.View
-	cameraView.Projection = ActiveCamera.Projection
-	cameraView.ViewProjection = ActiveCamera.ViewProjection
-	cameraView.InverseViewProjection = ActiveCamera.InverseViewProjection
-	syncRenderOptions()
-	ActiveRenderer.Render(cameraView, ActiveScene, renderOptions, timeSeconds)
-	rs := ActiveRenderer.Stats
-	systems.GlobalStats.SetRenderStats(rs.MeshCount, rs.LightCount, rs.TriangleCount)
+	e.cameraView.Position = e.Camera.Position
+	e.cameraView.View = e.Camera.View
+	e.cameraView.Projection = e.Camera.Projection
+	e.cameraView.ViewProjection = e.Camera.ViewProjection
+	e.cameraView.InverseViewProjection = e.Camera.InverseViewProjection
+	e.syncRenderOptions()
+	e.Renderer.Render(e.cameraView, e.Scene, e.renderOptions, timeSeconds)
+	rs := e.Renderer.Stats
+	e.Stats.SetRenderStats(rs.MeshCount, rs.LightCount, rs.TriangleCount)
 }
 
 // frameLoop is the animation frame callback.
-func frameLoop() {
-	if !initialized {
+func (e *Engine) frameLoop() {
+	if !e.initialized {
 		return
 	}
 	var now float64
 	if performance != nil && performance.now != nil {
 		now = performance.now()
 	}
-	FrameStep(now)
-	RenderFrame(float32(now * 0.001))
-	if ActiveCamera != nil {
-		systems.GlobalStats.Update(now, &ActiveCamera.Position)
+	e.FrameStep(now)
+	e.RenderFrame(float32(now * 0.001))
+	if e.Camera != nil {
+		e.Stats.Update(now, &e.Camera.Position)
 	}
-	if rafId != 0 && window != nil && window.requestAnimationFrame != nil {
-		rafId = window.requestAnimationFrame(frameLoop)
+	if e.rafId != 0 && window != nil && window.requestAnimationFrame != nil {
+		e.rafId = window.requestAnimationFrame(e.frameLoop)
 	}
 }
 
 // Start begins the requestAnimationFrame loop. It fails with ErrNoScene
-// (also logged to the console) when no ActiveScene has been installed.
-func Start() error {
-	if ActiveScene == nil {
+// (also logged to the console) when no Scene has been installed.
+func (e *Engine) Start() error {
+	if e.Scene == nil {
 		systems.GlobalConsole.Error(ErrNoScene.Error())
 		return ErrNoScene
 	}
-	if rafId == 0 && window != nil && window.requestAnimationFrame != nil {
-		systems.GlobalInput.ResetDelta()
-		lastTime = 0
-		rafId = window.requestAnimationFrame(frameLoop)
+	if e.rafId == 0 && window != nil && window.requestAnimationFrame != nil {
+		e.Input.ResetDelta()
+		e.lastTime = 0
+		e.rafId = window.requestAnimationFrame(e.frameLoop)
 	}
 	return nil
 }
 
 // Stop pauses the requestAnimationFrame loop.
-func Stop() {
-	if rafId != 0 && window != nil && window.cancelAnimationFrame != nil {
-		window.cancelAnimationFrame(rafId)
-		rafId = 0
+func (e *Engine) Stop() {
+	if e.rafId != 0 && window != nil && window.cancelAnimationFrame != nil {
+		window.cancelAnimationFrame(e.rafId)
+		e.rafId = 0
 	}
 }
 
 // GetCanvas returns the active rendering canvas.
-func GetCanvas() dom.HTMLCanvasElement {
-	if CurrentBackend == nil {
+func (e *Engine) GetCanvas() dom.HTMLCanvasElement {
+	if e.Backend == nil {
 		return nil
 	}
-	return CurrentBackend.GetCanvas()
+	return e.Backend.GetCanvas()
 }
 
 // GetAspectRatio returns the canvas aspect ratio.
-func GetAspectRatio() float32 {
-	if CurrentBackend == nil {
+func (e *Engine) GetAspectRatio() float32 {
+	if e.Backend == nil {
 		return 1.0
 	}
-	return CurrentBackend.GetAspectRatio()
+	return e.Backend.GetAspectRatio()
 }
 
 // GetBackend returns the active GPU render backend.
-func GetBackend() *rendering.Backend {
-	return CurrentBackend
+func (e *Engine) GetBackend() *rendering.Backend {
+	return e.Backend
 }
 
 // Dispose releases engine resources and halts the frame loop.
-func Dispose() {
-	Stop()
-	if resizeListener != nil && window != nil && window.removeEventListener != nil {
-		window.removeEventListener("resize", resizeListener)
+func (e *Engine) Dispose() {
+	e.Stop()
+	if e.resizeListener != nil && window != nil && window.removeEventListener != nil {
+		window.removeEventListener("resize", e.resizeListener)
 	}
-	resizeListener = nil
-	systems.GlobalInput.Dispose()
-	if ActiveRenderer != nil {
-		ActiveRenderer.Dispose()
-		ActiveRenderer = nil
+	e.resizeListener = nil
+	e.Input.Dispose()
+	if e.Renderer != nil {
+		e.Renderer.Dispose()
+		e.Renderer = nil
 	}
-	if CurrentBackend != nil {
-		CurrentBackend.Dispose()
-		CurrentBackend = nil
+	if e.Backend != nil {
+		e.Backend.Dispose()
+		e.Backend = nil
 	}
-	initialized = false
-	lastAppliedRenderScale = 0
-	lastAppliedDoFSR = false
-	lastAppliedCanvasW = 0
-	lastAppliedCanvasH = 0
+	e.initialized = false
+	e.lastAppliedRenderScale = 0
+	e.lastAppliedDoFSR = false
+	e.lastAppliedCanvasW = 0
+	e.lastAppliedCanvasH = 0
 }

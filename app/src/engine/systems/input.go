@@ -448,5 +448,3 @@ func (im *InputManager) ToggleVirtualInput(show bool) {
 	im.virtualVisible.Set(show)
 }
 
-// GlobalInput is the singleton input manager.
-var GlobalInput = NewInputManager()

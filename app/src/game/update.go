@@ -7,6 +7,9 @@ import (
 // UpdateManager registers the service worker and surfaces new versions
 // through the UPDATE_MENU (update.js).
 type UpdateManager struct {
+	State   *StateManager
+	Loading *LoadingManager
+
 	newServiceWorker any
 	registration     any
 	refreshing       bool
@@ -14,8 +17,11 @@ type UpdateManager struct {
 }
 
 // NewUpdateManager creates an idle update manager.
-func NewUpdateManager() *UpdateManager {
-	return &UpdateManager{}
+func NewUpdateManager(state *StateManager, loading *LoadingManager) *UpdateManager {
+	return &UpdateManager{
+		State:   state,
+		Loading: loading,
+	}
 }
 
 // HasUpdate reports whether a new service worker is waiting.
@@ -36,7 +42,9 @@ func (u *UpdateManager) Init() {
 		reg.update()
 		if reg.waiting != nil {
 			u.newServiceWorker = reg.waiting
-			GlobalState.EnterMenu(MenuUpdate)
+			if u.State != nil {
+				u.State.EnterMenu(MenuUpdate)
+			}
 			return
 		}
 		reg.addEventListener("updatefound", func(e any) {
@@ -46,8 +54,8 @@ func (u *UpdateManager) Init() {
 				return
 			}
 			u.newServiceWorker.addEventListener("statechange", func(e any) {
-				if u.newServiceWorker != nil && u.newServiceWorker.state == "installed" {
-					GlobalState.EnterMenu(MenuUpdate)
+				if u.newServiceWorker != nil && u.newServiceWorker.state == "installed" && u.State != nil {
+					u.State.EnterMenu(MenuUpdate)
 				}
 			})
 		})
@@ -71,24 +79,27 @@ func (u *UpdateManager) Init() {
 // or returns to the game when there is nothing to update.
 func (u *UpdateManager) Update() {
 	if u.newServiceWorker != nil {
-		GlobalLoading.Force()
+		if u.Loading != nil {
+			u.Loading.Force()
+		}
 		u.newServiceWorker.postMessage(map[string]any{"action": "skipWaiting"})
 		return
 	}
-	GlobalState.EnterGame()
+	if u.State != nil {
+		u.State.EnterGame()
+	}
 	systems.GlobalConsole.Log("[ServiceWorker] No new service worker found to update")
 }
 
 // Force shows the update menu if a worker is waiting, otherwise re-checks.
 func (u *UpdateManager) Force() {
 	if u.newServiceWorker != nil {
-		GlobalState.EnterMenu(MenuUpdate)
+		if u.State != nil {
+			u.State.EnterMenu(MenuUpdate)
+		}
 		return
 	}
 	if u.registration != nil {
 		u.registration.update()
 	}
 }
-
-// GlobalUpdate is the singleton update manager.
-var GlobalUpdate = NewUpdateManager()

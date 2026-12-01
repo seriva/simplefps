@@ -31,8 +31,9 @@ type Projectile struct {
 // physics tick (projectiles.js). Explosions spawn a light flash, billboard
 // cluster and spark emitter.
 type ProjectileSystem struct {
-	Scene  *scene.Scene
-	Camera *systems.Camera
+	Scene     *scene.Scene
+	Camera    *systems.Camera
+	Resources *assets.ResourceManager
 
 	active []*Projectile
 	count  int
@@ -49,9 +50,10 @@ type ProjectileSystem struct {
 // NewProjectileSystem creates an empty system bound to a scene and camera.
 func NewProjectileSystem(s *scene.Scene, camera *systems.Camera) *ProjectileSystem {
 	ps := &ProjectileSystem{
-		Scene:  s,
-		Camera: camera,
-		active: make([]*Projectile, 16),
+		Scene:     s,
+		Camera:    camera,
+		Resources: assets.NewResourceManager(),
+		active:    make([]*Projectile, 16),
 	}
 	ps.worldUp.Set(0, 1, 0)
 	return ps
@@ -82,7 +84,7 @@ func (ps *ProjectileSystem) Fire() *Projectile {
 	)
 
 	proj := &Projectile{MeshScale: ProjectileMeshScale}
-	proj.Entity = scene.NewMeshEntity(scene.TypeMesh, nil, assets.GlobalResources.GetMesh(ProjectileMesh), nil, 1)
+	proj.Entity = scene.NewMeshEntity(scene.TypeMesh, nil, ps.Resources.GetMesh(ProjectileMesh), nil, 1)
 
 	ps.velocity.Scale(d, ProjectileVelocity)
 	proj.Body = physics.NewDynamicBody(&ps.spawnPos, &physics.DynamicBodyConfig{
@@ -187,7 +189,7 @@ func (ps *ProjectileSystem) SpawnExplosion(position *mathx.Vec3) {
 	ps.Scene.AddEntity(flash)
 
 	// 2. Billboard cluster scattered within a 22-unit radius.
-	explosionTex := assets.GlobalResources.GetTexture(ExplosionTexture)
+	explosionTex := ps.Resources.GetTexture(ExplosionTexture)
 	for i := 0; i < 4; i++ {
 		clusterPos := mathx.NewVec3(
 			position.X+(rand.Float32()-0.5)*22,
@@ -208,7 +210,7 @@ func (ps *ProjectileSystem) SpawnExplosion(position *mathx.Vec3) {
 	}
 
 	// 3. Flying sparks.
-	emitter := scene.NewParticleEmitterEntity(assets.GlobalResources.GetTexture(SparkTexture), sparkScaleFn, sparkOpacityFn)
+	emitter := scene.NewParticleEmitterEntity(ps.Resources.GetTexture(SparkTexture), sparkScaleFn, sparkOpacityFn)
 	sparkCount := 15 + rand.Intn(10)
 	sparkVel := &mathx.Vec3{}
 	for i := 0; i < sparkCount; i++ {
@@ -221,7 +223,7 @@ func (ps *ProjectileSystem) SpawnExplosion(position *mathx.Vec3) {
 	}
 	ps.Scene.AddEntity(emitter)
 
-	assets.GlobalResources.Play("sounds/explosion.sfx")
+	ps.Resources.Play("sounds/explosion.sfx")
 }
 
 func explosionScaleFn(progress float32) float32 {

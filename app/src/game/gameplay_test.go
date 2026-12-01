@@ -350,11 +350,10 @@ func TestProjectileLifecycle(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestPickupCreateCollectRespawn(t *testing.T) {
-	assets.GlobalResources.Register(PickupDefs["health"].MeshName, &assets.Entry{Kind: assets.KindMesh, Mesh: unitQuad()})
-
 	player := NewPlayerState()
 	player.Health = 50
 	ps := NewPickupSystem(player)
+	ps.Resources.Register(PickupDefs["health"].MeshName, &assets.Entry{Kind: assets.KindMesh, Mesh: unitQuad()})
 
 	if ps.CreatePickup("bogus", mathx.NewVec3(0, 0, 0)) != nil {
 		t.Error("unknown pickup type should be rejected")
@@ -505,13 +504,16 @@ func TestParseArenaConfig(t *testing.T) {
 
 func TestArenaBuild(t *testing.T) {
 	cfg := ParseArenaConfig(testArenaConfig)
-	assets.GlobalResources.Register(cfg.Chunks[0], &assets.Entry{Kind: assets.KindMesh, Mesh: unitQuad()})
-	assets.GlobalResources.Register(PickupDefs["health"].MeshName, &assets.Entry{Kind: assets.KindMesh, Mesh: unitQuad()})
-	assets.GlobalResources.Register(PickupDefs["grenade_launcher"].MeshName, &assets.Entry{Kind: assets.KindMesh, Mesh: unitQuad()})
+	res := assets.NewResourceManager()
+	res.Register(cfg.Chunks[0], &assets.Entry{Kind: assets.KindMesh, Mesh: unitQuad()})
+	res.Register(PickupDefs["health"].MeshName, &assets.Entry{Kind: assets.KindMesh, Mesh: unitQuad()})
+	res.Register(PickupDefs["grenade_launcher"].MeshName, &assets.Entry{Kind: assets.KindMesh, Mesh: unitQuad()})
 
 	s, cam := newTestScene()
 	pickups := NewPickupSystem(NewPlayerState())
+	pickups.Resources = res
 	a := NewArena(s, cam, pickups)
+	a.Resources = res
 
 	paths := a.requiredResources(cfg)
 	if len(paths) != 6 { // chunk, lightgrid, 2 pickups, npc mesh + anim
@@ -589,7 +591,10 @@ async func TestArenaLoadMissing(t *testing.T) {
 
 func TestGameSpawnAndUpdate(t *testing.T) {
 	s, cam := newTestScene()
-	g := NewGame(s, cam)
+	state := NewStateManager()
+	hud := NewHUD()
+	loading := NewLoadingManager()
+	g := NewGame(nil, s, cam, state, hud, loading)
 	g.Init()
 
 	g.Arena.SpawnPoint = &SpawnPoint{}
@@ -614,7 +619,7 @@ func TestGameSpawnAndUpdate(t *testing.T) {
 	g.Player.AddAmmo(10)
 
 	// Menu state: no simulation, but the scene still updates.
-	GlobalState.State.Set(StateMenu)
+	state.State.Set(StateMenu)
 	g.accum = 0.05
 	g.Update(16)
 	if g.accum != 0 {
@@ -622,7 +627,7 @@ func TestGameSpawnAndUpdate(t *testing.T) {
 	}
 
 	// Game state: fixed steps consume the accumulator.
-	GlobalState.State.Set(StateGame)
+	state.State.Set(StateGame)
 	startY := g.Controller.Position.Y
 	g.Update(50) // 50ms -> 6 fixed steps of 1/120s
 	if g.accum >= FixedDT {
@@ -650,7 +655,7 @@ func TestGameSpawnAndUpdate(t *testing.T) {
 		t.Error("unlock query mismatch")
 	}
 
-	GlobalState.State.Set(StateMenu)
+	state.State.Set(StateMenu)
 	g.Jump() // guarded: no panic outside game state
 	g.Dispose()
 }
@@ -666,16 +671,17 @@ func TestControlsGuards(t *testing.T) {
 	w.Load()
 	w.Unlock(WeaponGrenadeLauncher)
 	w.switchPhase = SwitchNone
-	c := NewControls(w)
+	state := NewStateManager()
+	c := NewControls(w, state, nil)
 
-	GlobalState.State.Set(StateMenu)
+	state.State.Set(StateMenu)
 	c.Shoot()
 	c.Scroll(-1)
 	if ps.Count() != 0 || w.IsSwitching() {
 		t.Error("controls must be inert outside the game state")
 	}
 
-	GlobalState.State.Set(StateGame)
+	state.State.Set(StateGame)
 	c.Shoot()
 	if ps.Count() != 1 {
 		t.Error("shoot should fire in game state")
@@ -701,7 +707,6 @@ func TestControlsGuards(t *testing.T) {
 			t.Error("controls must not initialise without a DOM")
 		}
 	}
-	GlobalState.State.Set(StateMenu)
 }
 
 // fakeEvent builds a stand-in DOM event; see fakeTarget.
@@ -714,18 +719,17 @@ func TestControlsHandlers(t *testing.T) {
 	if window == nil || document == nil {
 		return
 	}
-	_, restore := useTestUI()
-	defer restore()
+	_, state := useTestUI()
 	s, cam := newTestScene()
 	ps := NewProjectileSystem(s, cam)
 	w := NewWeaponSystem(s, cam, ps)
 	w.Load()
 	w.Unlock(WeaponGrenadeLauncher)
 	w.switchPhase = SwitchNone
-	c := NewControls(w)
+	c := NewControls(w, state, nil)
 	c.Init()
 	defer c.Dispose()
-	GlobalState.State.Set(StateGame)
+	state.State.Set(StateGame)
 
 	prevented := 0
 	preventDefault := func() { prevented++ }
@@ -761,23 +765,23 @@ func TestControlsHandlers(t *testing.T) {
 	}
 
 	c.onKeyUp(fakeEvent(map[string]any{"key": "Escape", "preventDefault": preventDefault}))
-	if GlobalState.Current() != StateMenu || prevented != 2 {
-		t.Errorf("escape: state=%v prevented=%d", GlobalState.Current(), prevented)
+	if state.Current() != StateMenu || prevented != 2 {
+		t.Errorf("escape: state=%v prevented=%d", state.Current(), prevented)
 	}
-	GlobalState.State.Set(StateMenu)
 }
 
 func TestUpdateManagerWithoutServiceWorker(t *testing.T) {
-	u := NewUpdateManager()
+	state := NewStateManager()
+	loading := NewLoadingManager()
+	u := NewUpdateManager(state, loading)
 	u.Init() // no navigator.serviceWorker headless / jsdom
 	if u.HasUpdate() {
 		t.Error("no update should be pending")
 	}
 	u.Force() // no registration: no-op
-	GlobalState.State.Set(StateMenu)
+	state.State.Set(StateMenu)
 	u.Update()
-	if GlobalState.Current() != StateGame {
+	if state.Current() != StateGame {
 		t.Error("Update without a waiting worker should enter the game")
 	}
-	GlobalState.State.Set(StateMenu)
 }

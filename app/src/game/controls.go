@@ -10,6 +10,8 @@ import (
 // Controls wires DOM input events to game actions (controls.js).
 type Controls struct {
 	Weapons *WeaponSystem
+	State   *StateManager
+	Input   *systems.InputManager
 	OnJump  func()
 
 	initialized bool
@@ -23,31 +25,26 @@ type Controls struct {
 	onKeyDown           func(e dom.Event)
 }
 
-// NewControls creates controls driving weapons.
-func NewControls(weapons *WeaponSystem) *Controls {
-	return &Controls{Weapons: weapons}
-}
-
-// CanUseGameplayInput reports whether gameplay input is accepted.
-func CanUseGameplayInput() bool {
-	return GlobalState.Current() == StateGame && !systems.GlobalConsole.IsVisible()
+// NewControls creates controls driving weapons under state and input.
+func NewControls(weapons *WeaponSystem, state *StateManager, input *systems.InputManager) *Controls {
+	return &Controls{Weapons: weapons, State: state, Input: input}
 }
 
 // HandleEscape toggles between the main menu and the game.
 func (c *Controls) HandleEscape() {
-	if systems.GlobalConsole.IsVisible() {
+	if systems.GlobalConsole.IsVisible() || c.State == nil {
 		return
 	}
-	if GlobalState.Current() == StateGame {
-		GlobalState.EnterMenu(MenuMain)
-	} else if GlobalState.Current() == StateMenu {
-		GlobalState.EnterGame()
+	if c.State.Current() == StateGame {
+		c.State.EnterMenu(MenuMain)
+	} else if c.State.Current() == StateMenu {
+		c.State.EnterGame()
 	}
 }
 
 // Shoot fires the current weapon when gameplay input is allowed.
 func (c *Controls) Shoot() {
-	if !CanUseGameplayInput() || c.Weapons == nil {
+	if !c.State.CanUseGameplayInput() || c.Weapons == nil {
 		return
 	}
 	c.Weapons.Shoot()
@@ -55,7 +52,7 @@ func (c *Controls) Shoot() {
 
 // Scroll cycles weapons; negative deltaY selects the previous weapon.
 func (c *Controls) Scroll(deltaY float64) {
-	if !CanUseGameplayInput() || c.Weapons == nil {
+	if !c.State.CanUseGameplayInput() || c.Weapons == nil {
 		return
 	}
 	if deltaY < 0 {
@@ -71,20 +68,22 @@ func (c *Controls) Init() {
 		return
 	}
 	c.onPointerLockChange = func(e dom.Event) {
-		if document.pointerLockElement == nil && GlobalState.Current() != StateMenu {
-			GlobalState.EnterMenu(MenuMain)
+		if document.pointerLockElement == nil && c.State != nil && c.State.Current() != StateMenu {
+			c.State.EnterMenu(MenuMain)
 		}
 	}
 	c.onPointerLockError = func(e dom.Event) {
-		GlobalState.EnterGame()
+		if c.State != nil {
+			c.State.EnterGame()
+		}
 	}
 	c.onWindowFocus = func(e dom.Event) {
-		if GlobalState.Current() != StateMenu {
-			GlobalState.EnterMenu(MenuMain)
+		if c.State != nil && c.State.Current() != StateMenu {
+			c.State.EnterMenu(MenuMain)
 		}
 	}
 	c.onClick = func(e dom.Event) {
-		if !CanUseGameplayInput() {
+		if !c.State.CanUseGameplayInput() {
 			return
 		}
 		if e.(dom.MouseEvent).button > 0 {
@@ -122,7 +121,7 @@ func (c *Controls) Init() {
 			systems.GlobalConsole.Toggle()
 			return
 		}
-		if ke.keyCode != systems.ActiveSettings.Jump || !CanUseGameplayInput() {
+		if ke.keyCode != systems.ActiveSettings.Jump || !c.State.CanUseGameplayInput() {
 			return
 		}
 		e.preventDefault()
@@ -139,10 +138,12 @@ func (c *Controls) Init() {
 	window.addEventListener("keyup", c.onKeyUp)
 	window.addEventListener("keydown", c.onKeyDown)
 
-	systems.GlobalInput.OnVirtualShoot = c.Shoot
-	systems.GlobalInput.OnVirtualJump = func() {
-		if c.OnJump != nil {
-			c.OnJump()
+	if c.Input != nil {
+		c.Input.OnVirtualShoot = c.Shoot
+		c.Input.OnVirtualJump = func() {
+			if c.OnJump != nil {
+				c.OnJump()
+			}
 		}
 	}
 
@@ -161,7 +162,9 @@ func (c *Controls) Dispose() {
 	window.removeEventListener("wheel", c.onWheel)
 	window.removeEventListener("keyup", c.onKeyUp)
 	window.removeEventListener("keydown", c.onKeyDown)
-	systems.GlobalInput.OnVirtualShoot = nil
-	systems.GlobalInput.OnVirtualJump = nil
+	if c.Input != nil {
+		c.Input.OnVirtualShoot = nil
+		c.Input.OnVirtualJump = nil
+	}
 	c.initialized = false
 }

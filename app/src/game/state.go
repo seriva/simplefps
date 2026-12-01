@@ -3,7 +3,6 @@ package game
 import (
 	"gofront/dom"
 
-	"../engine"
 	"../engine/systems"
 )
 
@@ -47,10 +46,14 @@ type StateListener func(GameState)
 // StateManager orchestrates game state transitions and system notifications.
 type StateManager struct {
 	State     *gom.Signal[GameState]
+	UI        *UIManager
+	HUD       *HUD
+	Input     *systems.InputManager
 	isBlurred bool
 	canvasEl  dom.HTMLElement
 
 	CanPause func() bool
+	OnPause  func(bool)
 }
 
 // NewStateManager creates a new StateManager defaulting to StateMenu.
@@ -72,24 +75,33 @@ func (s *StateManager) AddListener(fn StateListener) func() {
 	return s.State.Subscribe(fn)
 }
 
+// CanUseGameplayInput reports whether gameplay input is accepted.
+func (s *StateManager) CanUseGameplayInput() bool {
+	return s != nil && s.State.Get() == StateGame && !systems.GlobalConsole.IsVisible()
+}
+
 // Transition changes the current game state and invokes all listeners.
 func (s *StateManager) Transition(next GameState) {
 	if s.State.Get() != next {
 		isGame := next == StateGame
 
 		// Orchestrate systems
-		systems.GlobalInput.ToggleCursor(!isGame)
-		systems.GlobalInput.ToggleVirtualInput(isGame)
+		if s.Input != nil {
+			s.Input.ToggleCursor(!isGame)
+			s.Input.ToggleVirtualInput(isGame)
+		}
 		s.SetBlurred(!isGame)
 
-		if isGame {
-			engine.Pause(false)
-		} else if s.CanPause == nil || s.CanPause() {
-			engine.Pause(true)
+		if s.OnPause != nil {
+			if isGame {
+				s.OnPause(false)
+			} else if s.CanPause == nil || s.CanPause() {
+				s.OnPause(true)
+			}
 		}
 
-		if GlobalHUD != nil {
-			GlobalHUD.Toggle(isGame)
+		if s.HUD != nil {
+			s.HUD.Toggle(isGame)
 		}
 
 		s.State.Set(next)
@@ -99,16 +111,16 @@ func (s *StateManager) Transition(next GameState) {
 // EnterMenu transitions to StateMenu and requests the menu overlay to show.
 func (s *StateManager) EnterMenu(menu MenuID) {
 	s.Transition(StateMenu)
-	if GlobalUI != nil {
-		GlobalUI.Show(menu)
+	if s.UI != nil {
+		s.UI.Show(menu)
 	}
 }
 
 // EnterGame transitions to StateGame and hides menu overlays.
 func (s *StateManager) EnterGame() {
 	s.Transition(StateGame)
-	if GlobalUI != nil {
-		GlobalUI.Hide()
+	if s.UI != nil {
+		s.UI.Hide()
 	}
 }
 
@@ -155,6 +167,3 @@ func (s *StateManager) getCanvas() dom.HTMLElement {
 	}
 	return s.canvasEl
 }
-
-// GlobalState is the singleton state manager.
-var GlobalState = NewStateManager()

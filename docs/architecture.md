@@ -73,19 +73,19 @@ Each package declares where it runs with a `//gofront:target` directive on its f
 
 `main.boot()` runs once:
 
-1. `systems.ActiveSettings.Load()`; mount console, menus, HUD, loading screen.
-2. `engine.Init(onReady)` → `InitBackend` requires `navigator.gpu`; without it the engine stays unready and `onReady` still fires so the UI can report the failure. On success `InitWithBackend` creates `ActiveCamera` and `ActiveRenderer` (`Renderer.Init`: bind-group layouts, every pipeline, render targets, rings), registers console commands (`rscale`, `stats`, `settings`, `sstore`, `tnc`, `tbv/twf/tlv/tsk`) and the resize listener.
-3. `systems.GlobalInput.Attach()`; `assets.GlobalResources.Init(backend)` and `Load(coreResources)`.
-4. `game.NewDefaultGame()`, `g.Load("demo")` (arena, scene contents), `engine.SetCallbacks(g.Update, g.Multiplayer.Update)`, `g.Init()` (sets `engine.ActiveScene = g.Scene`).
-5. `engine.Start()` — returns `ErrNoScene` (also logged to the console) if no scene is installed; otherwise schedules `requestAnimationFrame`.
+1. `systems.ActiveSettings.Load()`; mount console, construct `eng := engine.New()` and `app := game.NewApp(eng)`, and mount menus, HUD, and loading screen (`app.Mount(...)`).
+2. `eng.Init(onReady)` → `InitBackend` requires `navigator.gpu`; without it the engine stays unready and `onReady` still fires so the UI can report the failure. On success `InitWithBackend` creates `eng.Camera` and `eng.Renderer` (`Renderer.Init`: bind-group layouts, every pipeline, render targets, rings), registers console commands (`rscale`, `stats`, `settings`, `sstore`, `tnc`, `tbv/twf/tlv/tsk`) and the resize listener.
+3. `eng.Input.Attach()`; `eng.Resources.Init(backend)` and `Load(coreResources)`.
+4. `app.NewDefaultGame()`, `g.Load("demo")` (arena, scene contents), `eng.SetCallbacks(g.Update, g.Multiplayer.Update)`, `g.Init()` (sets `eng.Scene = g.Scene`).
+5. `eng.Start()` — returns `ErrNoScene` (also logged to the console) if no scene is installed; otherwise schedules `requestAnimationFrame`.
 
-Each animation frame (`engine.frameLoop`):
+Each animation frame (`eng.frameLoop`):
 
 ```
-FrameStep(now)         GlobalInput.Update → alwaysUpdate(dt) → gameUpdate(dt) unless paused → ActiveCamera.Update
+FrameStep(now)         eng.Input.Update → alwaysUpdate(dt) → gameUpdate(dt) unless paused → eng.Camera.Update
 RenderFrame(t)         copy camera matrices into CameraView, copy settings into RenderOptions,
-                       ActiveRenderer.Render(cameraView, ActiveScene, renderOptions, t), push Stats to the overlay
-GlobalStats.Update
+                       eng.Renderer.Render(cameraView, eng.Scene, renderOptions, t), push Stats to the overlay
+eng.Stats.Update
 ```
 
 `alwaysUpdate` (multiplayer) keeps ticking while the game is paused in a menu; `gameUpdate` does not. `dt` is clamped to 100 ms.
@@ -246,13 +246,13 @@ The lists alias scene-owned storage and are valid until the next `Update`; passe
 
 ## Systems and Assets
 
-`systems` groups the engine-level services: `Camera` (projection/view/frustum planes), `EngineSettings` (`ActiveSettings`, persisted to `localStorage`), `ConsoleManager` (`GlobalConsole`: logging and the command registry — always log through it, never `console.*`), `InputManager` (`GlobalInput`, including the `.templ` virtual controls on mobile), `StatsOverlay` (`GlobalStats`), `Sound` and `Network` (see below).
+`systems` groups the engine-level services: `Camera` (projection/view/frustum planes), `EngineSettings` (`ActiveSettings`, persisted to `localStorage`), `ConsoleManager` (`GlobalConsole`: logging and the command registry — always log through it, never `console.*`), `InputManager` (owned by `engine.Engine`, including the `.templ` virtual controls on mobile), `StatsOverlay` (owned by `engine.Engine`), `Sound` and `Network` (see below).
 
-`assets.ResourceManager` (`GlobalResources`) fetches, decodes and caches assets by path, choosing the decoder by extension (`.webp` textures, `.mesh`/`.bmesh` meshes, `.smesh`/`.sbmesh` skinned meshes, `.banim` clips, `.mat` material libraries, `.sfx` sounds, `.list` resource lists loaded recursively, raw `.bin`). `ParseBinaryMesh` decodes the binary mesh format including the skinning section. Generated assets under `app/resources/` come from the converters in `scripts/` and are never hand-edited.
+`assets.ResourceManager` (owned by `engine.Engine`) fetches, decodes and caches assets by path, choosing the decoder by extension (`.webp` textures, `.mesh`/`.bmesh` meshes, `.smesh`/`.sbmesh` skinned meshes, `.banim` clips, `.mat` material libraries, `.sfx` sounds, `.list` resource lists loaded recursively, raw `.bin`). `ParseBinaryMesh` decodes the binary mesh format including the skinning section. Generated assets under `app/resources/` come from the converters in `scripts/` and are never hand-edited.
 
 ## Game
 
-`game.Game` composes the gameplay systems — `Arena` (map, spawn points, lights, static geometry), `PlayerState`, `WeaponSystem`, `ProjectileSystem`, `PickupSystem`, `Controls`, `Multiplayer` — around one `scene.Scene` and the engine camera. UI (`menus`, `hud`, `loading`, `console`, `stats`, `virtual_input`) is authored in `.templ` with a plain Go state machine (`StateManager`) and reactive `gom.Signal` bindings; all CSS is in `app/style.css` so `gofront dev` hot-swaps it. Menus are named by the `MenuID` enum (`StateManager.EnterMenu`, `UIManager.Show`). Menu `data-action` values (`uiAction`) and settings-input ids (`setting…`) are constants shared by `menus.templ` and `ui.go`. DOM values across `game` and `engine/systems` use GoFront's typed `gofront/dom` package. DOM drift tests (`TestUIRefsBound`/`TestHUDRefsBound`/`TestLoadingRefsBound`, `TestRenderedScreensHaveNoUnknownKeys`, `TestEveryMenuActionHandled`) check that refs bind, no screen renders `*UNKNOWN KEY*`, and every rendered action is handled. `UpdateManager` handles the PWA service-worker update flow.
+`game.App` owns the game shell (`StateManager`, `UIManager`, `HUD`, `LoadingManager`, `UpdateManager`) and wires them against an `*engine.Engine`. `game.Game` composes the gameplay systems — `Arena` (map, spawn points, lights, static geometry), `PlayerState`, `WeaponSystem`, `ProjectileSystem`, `PickupSystem`, `Controls`, `Multiplayer` — around one `scene.Scene` and the engine camera. UI (`menus`, `hud`, `loading`, `console`, `stats`, `virtual_input`) is authored in `.templ` with a plain Go state machine (`StateManager`) and reactive `gom.Signal` bindings; all CSS is in `app/style.css` so `gofront dev` hot-swaps it. Menus are named by the `MenuID` enum (`StateManager.EnterMenu`, `UIManager.Show`). Menu `data-action` values (`uiAction`) and settings-input ids (`setting…`) are constants shared by `menus.templ` and `ui.go`. DOM values across `game` and `engine/systems` use GoFront's typed `gofront/dom` package. DOM drift tests (`TestUIRefsBound`/`TestHUDRefsBound`/`TestLoadingRefsBound`, `TestRenderedScreensHaveNoUnknownKeys`, `TestEveryMenuActionHandled`) check that refs bind, no screen renders `*UNKNOWN KEY*`, and every rendered action is handled. `UpdateManager` handles the PWA service-worker update flow.
 
 ## Networking
 

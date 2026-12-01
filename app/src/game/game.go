@@ -2,7 +2,6 @@ package game
 
 import (
 	"../engine"
-	"../engine/assets"
 	"../engine/mathx"
 	"../engine/physics"
 	"../engine/scene"
@@ -18,8 +17,12 @@ const (
 // Game ties the gameplay systems together: arena, player controller,
 // weapons, projectiles and pickups, driven by a fixed-step update loop.
 type Game struct {
+	Engine      *engine.Engine
 	Scene       *scene.Scene
 	Camera      *systems.Camera
+	State       *StateManager
+	HUD         *HUD
+	Loading     *LoadingManager
 	Player      *PlayerState
 	Projectiles *ProjectileSystem
 	Weapons     *WeaponSystem
@@ -35,20 +38,37 @@ type Game struct {
 	playerPos mathx.Vec3
 }
 
-// NewGame builds the gameplay systems around a scene and camera.
-func NewGame(s *scene.Scene, camera *systems.Camera) *Game {
+// NewGame builds the gameplay systems around an engine, scene, and camera.
+// When eng or state is nil, isolated instances are created.
+func NewGame(eng *engine.Engine, s *scene.Scene, camera *systems.Camera, state *StateManager, hud *HUD, loading *LoadingManager) *Game {
+	if eng == nil {
+		eng = engine.New()
+	}
+	if state == nil {
+		state = NewStateManager()
+	}
 	g := &Game{
-		Scene:  s,
-		Camera: camera,
-		Player: GlobalPlayer,
+		Engine:  eng,
+		Scene:   s,
+		Camera:  camera,
+		State:   state,
+		HUD:     hud,
+		Loading: loading,
+		Player:  NewPlayerState(),
 	}
 	g.Projectiles = NewProjectileSystem(s, camera)
+	g.Projectiles.Resources = eng.Resources
 	g.Weapons = NewWeaponSystem(s, camera, g.Projectiles)
+	g.Weapons.Resources = eng.Resources
+	g.Weapons.GetAspectRatio = eng.GetAspectRatio
 	g.Pickups = NewPickupSystem(g.Player)
+	g.Pickups.Resources = eng.Resources
 	g.Arena = NewArena(s, camera, g.Pickups)
-	g.Controls = NewControls(g.Weapons)
+	g.Arena.Resources = eng.Resources
+	g.Controls = NewControls(g.Weapons, g.State, eng.Input)
 	g.Controls.OnJump = g.Jump
 	g.Multiplayer = NewMultiplayer(s, camera)
+	g.Multiplayer.Resources = eng.Resources
 
 	g.Pickups.OnWeaponCollected = func(pickupType string) {
 		if idx := WeaponIndexByType(pickupType); idx >= 0 {
@@ -58,13 +78,17 @@ func NewGame(s *scene.Scene, camera *systems.Camera) *Game {
 	g.Pickups.IsWeaponUnlocked = func(idx int) bool {
 		return g.Weapons.IsUnlocked(idx)
 	}
-	g.Player.OnChange = func(health, armor, ammo int) {
-		GlobalHUD.Update(health, armor, ammo)
+	if g.HUD != nil {
+		g.Player.OnChange = func(health, armor, ammo int) {
+			g.HUD.Update(health, armor, ammo)
+		}
+		g.HUD.Update(g.Player.Health, g.Player.Armor, g.Player.Ammo)
 	}
-	GlobalHUD.Update(g.Player.Health, g.Player.Armor, g.Player.Ammo)
-	g.Arena.OnLoadStart = func() { GlobalLoading.Toggle(true) }
-	g.Arena.OnLoadEnd = func() { GlobalLoading.Toggle(false) }
-	GlobalState.CanPause = func() bool {
+	if g.Loading != nil {
+		g.Arena.OnLoadStart = func() { g.Loading.Toggle(true) }
+		g.Arena.OnLoadEnd = func() { g.Loading.Toggle(false) }
+	}
+	g.State.CanPause = func() bool {
 		return g.Multiplayer == nil || !g.Multiplayer.IsConnected()
 	}
 	return g
@@ -74,7 +98,7 @@ func NewGame(s *scene.Scene, camera *systems.Camera) *Game {
 // already spawned).
 func (g *Game) Init() {
 	g.bindController()
-	engine.ActiveScene = g.Scene
+	g.Engine.Scene = g.Scene
 	g.Multiplayer.Init()
 }
 
@@ -109,14 +133,14 @@ func (g *Game) syncCameraOut() {
 // Dispose tears down networking and state callbacks.
 func (g *Game) Dispose() {
 	g.Multiplayer.Disconnect()
-	if GlobalState.CanPause != nil {
-		GlobalState.CanPause = nil
+	if g.State != nil && g.State.CanPause != nil {
+		g.State.CanPause = nil
 	}
 }
 
 // Jump makes the player jump when gameplay input is allowed.
 func (g *Game) Jump() {
-	if !CanUseGameplayInput() || g.Controller == nil {
+	if !g.State.CanUseGameplayInput() || g.Controller == nil {
 		return
 	}
 	g.Controller.Jump()
@@ -163,11 +187,11 @@ func (g *Game) SpawnPlayer() {
 // Multiplayer is ticked separately via engine.SetCallbacks' always-update so
 // networking continues while the engine is paused.
 func (g *Game) Update(frameTime float32) {
-	if engine.IsPaused() {
+	if g.Engine.IsPaused() {
 		return
 	}
 
-	if !CanUseGameplayInput() {
+	if !g.State.CanUseGameplayInput() {
 		g.accum = 0
 		if g.Camera != nil {
 			g.Camera.Update()
@@ -181,7 +205,7 @@ func (g *Game) Update(frameTime float32) {
 	}
 
 	ft := frameTime / 1000
-	input := systems.GlobalInput
+	input := g.Engine.Input
 	settings := systems.ActiveSettings
 
 	if g.Camera != nil {
@@ -242,21 +266,4 @@ func (g *Game) Update(frameTime float32) {
 	if g.Scene != nil {
 		g.Scene.Update(frameTime)
 	}
-}
-
-// NewDefaultGame creates the game around the engine's active camera and a new
-// scene, wiring the resource loader to the loading screen.
-func NewDefaultGame() *Game {
-	camera := engine.ActiveCamera
-	if camera == nil {
-		camera = systems.NewCamera()
-	}
-	s := scene.NewScene(camera)
-	assets.GlobalResources.OnLoadStart = func() { GlobalLoading.Toggle(true) }
-	assets.GlobalResources.OnLoadEnd = func() { GlobalLoading.Toggle(false) }
-	g := NewGame(s, camera)
-	if engine.ActiveRenderer != nil {
-		g.Arena.SkyboxMesh = engine.ActiveRenderer.Shapes.SkyBox
-	}
-	return g
 }

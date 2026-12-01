@@ -129,5 +129,3 @@ func (s *StatsOverlay) Update(now float64, camPos *mathx.Vec3) {
 	}
 }
 
-// GlobalStats is the singleton stats overlay.
-var GlobalStats = NewStatsOverlay()

@@ -3,7 +3,6 @@ package game
 import (
 	"math"
 
-	"../engine"
 	"../engine/assets"
 	"../engine/mathx"
 	"../engine/scene"
@@ -29,9 +28,11 @@ const (
 // animation (weapons.js): idle sway, movement bob, recoil spring, landing /
 // jump impulses and the lower/raise switch sequence.
 type WeaponSystem struct {
-	Scene       *scene.Scene
-	Camera      *systems.Camera
-	Projectiles *ProjectileSystem
+	Scene          *scene.Scene
+	Camera         *systems.Camera
+	Projectiles    *ProjectileSystem
+	Resources      *assets.ResourceManager
+	GetAspectRatio func() float32
 
 	List     []*scene.MeshEntity // indexed by weapon index
 	Unlocked []bool
@@ -73,6 +74,7 @@ func NewWeaponSystem(s *scene.Scene, camera *systems.Camera, projectiles *Projec
 		Scene:           s,
 		Camera:          camera,
 		Projectiles:     projectiles,
+		Resources:       assets.NewResourceManager(),
 		List:            make([]*scene.MeshEntity, 0),
 		Unlocked:        make([]bool, 0),
 		Selected:        -1,
@@ -90,7 +92,7 @@ func (w *WeaponSystem) Load() {
 	w.List = make([]*scene.MeshEntity, len(WeaponConfigs))
 	for i := 0; i < len(WeaponConfigs); i++ {
 		cfg := &WeaponConfigs[i]
-		mesh := assets.GlobalResources.GetMesh(cfg.Mesh)
+		mesh := w.Resources.GetMesh(cfg.Mesh)
 		entity := scene.NewMeshEntity(scene.TypeFPSMesh, nil, mesh, func(e scene.Entity, frameTime float32) bool {
 			w.animate(e.(*scene.MeshEntity), cfg, frameTime)
 			return true
@@ -223,7 +225,7 @@ func (w *WeaponSystem) Shoot() bool {
 	w.firingTimer = 0
 	w.lastFiredAt = now
 
-	assets.GlobalResources.Play("sounds/shoot.sfx")
+	w.Resources.Play("sounds/shoot.sfx")
 	if w.Projectiles != nil {
 		w.Projectiles.Fire()
 	}
@@ -333,7 +335,10 @@ func (w *WeaponSystem) applyTransforms(entity *scene.MeshEntity, cfg *WeaponConf
 	mathx.Mat4Invert(m, m)
 
 	// Pull the weapon toward the centre on wide screens (50% correction).
-	aspect := engine.GetAspectRatio()
+	aspect := float32(1.0)
+	if w.GetAspectRatio != nil {
+		aspect = w.GetAspectRatio()
+	}
 	targetFactor := 1.8 / max(1.8, aspect)
 	aspectFactor := 0.5 + targetFactor*0.5
 

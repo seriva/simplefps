@@ -26,13 +26,16 @@ type RemotePlayer struct {
 }
 
 // NewRemotePlayer creates the proxy at position and adds it to s.
-func NewRemotePlayer(s *scene.Scene, id string, position *mathx.Vec3) *RemotePlayer {
+func NewRemotePlayer(s *scene.Scene, res *assets.ResourceManager, id string, position *mathx.Vec3) *RemotePlayer {
 	rp := &RemotePlayer{ID: id, scene: s}
 	rp.Target.Copy(position)
 	rp.Current.Copy(position)
 	rp.scaleVec.Set(RemotePlayerScale, RemotePlayerScale, RemotePlayerScale)
 
-	rp.Entity = scene.NewMeshEntity(scene.TypeMesh, position, assets.GlobalResources.GetMesh(RemotePlayerMesh), nil, RemotePlayerScale)
+	if res == nil {
+		res = assets.NewResourceManager()
+	}
+	rp.Entity = scene.NewMeshEntity(scene.TypeMesh, position, res.GetMesh(RemotePlayerMesh), nil, RemotePlayerScale)
 	rp.Entity.Base.CastShadow = true
 	if s != nil {
 		s.AddEntity(rp.Entity)

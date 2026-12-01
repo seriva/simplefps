@@ -20,6 +20,8 @@ type HUD struct {
 	lastArmor int
 	lastAmmo  int
 	mounted   bool
+
+	OnMenu func()
 }
 
 // NewHUD creates an unmounted HUD instance.
@@ -62,7 +64,9 @@ func (h *HUD) Mount(isMobile bool) {
 		h.menuBtn = refs["menuBtn"].(dom.HTMLElement)
 		if h.menuBtn != nil {
 			h.menuBtn.addEventListener("touchend", func() {
-				GlobalState.EnterMenu(MenuMain)
+				if h.OnMenu != nil {
+					h.OnMenu()
+				}
 			}, false)
 		}
 	}
@@ -116,6 +120,3 @@ func (h *HUD) Toggle(show bool) {
 func (h *HUD) IsVisible() bool {
 	return h.visible.Get()
 }
-
-// GlobalHUD is the singleton HUD instance.
-var GlobalHUD = NewHUD()

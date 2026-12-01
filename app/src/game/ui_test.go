@@ -163,8 +163,7 @@ func TestUISliderValuesFormatted(t *testing.T) {
 	if document == nil {
 		return
 	}
-	ui, restore := useTestUI()
-	defer restore()
+	ui, _ := useTestUI()
 	s := systems.ActiveSettings
 	saved := *s
 	defer func() { *s = saved }()
@@ -201,27 +200,23 @@ func resetDOM() {
 	document.body.innerHTML = ""
 }
 
-// useTestUI mounts a fresh UIManager into an empty body and installs it and a
-// fresh StateManager as the globals the menu actions reach. The returned
-// func restores the previous globals.
-func useTestUI() (*UIManager, func()) {
-	savedUI, savedState := GlobalUI, GlobalState
+// useTestUI mounts a fresh UIManager wired to a fresh StateManager into an
+// empty document body.
+func useTestUI() (*UIManager, *StateManager) {
 	resetDOM()
 	ui := NewUIManager()
+	state := NewStateManager()
+	ui.State = state
+	state.UI = ui
 	ui.Mount()
-	GlobalUI = ui
-	GlobalState = NewStateManager()
-	return ui, func() {
-		GlobalUI, GlobalState = savedUI, savedState
-	}
+	return ui, state
 }
 
 func TestUIRefsBound(t *testing.T) {
 	if document == nil {
 		return
 	}
-	ui, restore := useTestUI()
-	defer restore()
+	ui, _ := useTestUI()
 	refs := map[string]any{
 		"ui":           ui.uiEl,
 		"controls":     ui.controlsEl,
@@ -276,8 +271,7 @@ func TestRenderedScreensHaveNoUnknownKeys(t *testing.T) {
 	if document == nil {
 		return
 	}
-	ui, restore := useTestUI()
-	defer restore()
+	ui, _ := useTestUI()
 
 	ui.Show(MenuMain)
 	assertNoUnknownKey(t, "main menu")
@@ -309,21 +303,20 @@ func TestEveryMenuActionHandled(t *testing.T) {
 	if document == nil {
 		return
 	}
-	ui, restore := useTestUI()
-	defer restore()
+	ui, state := useTestUI()
 	versionChecks, updateYes := 0, 0
 	ui.OnVersionCheck = func() { versionChecks++ }
 	ui.OnUpdateYes = func() { updateYes++ }
 
 	// Expected effect of each action, checked after clicking it.
 	effects := map[uiAction]func() bool{
-		actionStart:        func() bool { return GlobalState.Current() == StateGame && ui.hasStarted },
+		actionStart:        func() bool { return state.Current() == StateGame && ui.hasStarted },
 		actionSettings:     func() bool { return ui.currentMenu == MenuSettings },
 		actionCredits:      func() bool { return ui.currentMenu == MenuCredits },
 		actionVersionCheck: func() bool { return versionChecks == 1 },
 		actionBack:         func() bool { return ui.currentMenu == MenuMain },
 		actionUpdateYes:    func() bool { return updateYes == 1 },
-		actionUpdateNo:     func() bool { return GlobalState.Current() == StateGame },
+		actionUpdateNo:     func() bool { return state.Current() == StateGame },
 	}
 	type screen struct {
 		menu MenuID
@@ -343,7 +336,7 @@ func TestEveryMenuActionHandled(t *testing.T) {
 		}
 		// Clicking re-renders the menu, so re-show and re-query per action.
 		for i := 0; i < n; i++ {
-			GlobalState.State.Set(StateMenu)
+			state.State.Set(StateMenu)
 			ui.hasStarted = false
 			versionChecks, updateYes = 0, 0
 			ui.activeTab = sc.tab
@@ -373,8 +366,7 @@ func TestShowMenuID(t *testing.T) {
 	if document == nil {
 		return
 	}
-	ui, restore := useTestUI()
-	defer restore()
+	ui, _ := useTestUI()
 	ui.Show(MenuSettings)
 	if ui.currentMenu != MenuSettings || document.getElementById(settingGamma) == nil {
 		t.Errorf("Show(MenuSettings) did not render the settings menu (currentMenu=%v)", ui.currentMenu)

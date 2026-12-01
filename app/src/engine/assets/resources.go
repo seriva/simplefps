@@ -478,5 +478,3 @@ func parseSound(text string) *systems.Sound {
 	return systems.NewSoundFromConfig(&cfg)
 }
 
-// GlobalResources is the shared resource manager.
-var GlobalResources = NewResourceManager()

@@ -32,7 +32,8 @@ type Pickup struct {
 
 // PickupSystem creates pickups and handles collection/respawn.
 type PickupSystem struct {
-	Player *PlayerState
+	Player    *PlayerState
+	Resources *assets.ResourceManager
 
 	// OnWeaponCollected fires when a weapon pickup is taken.
 	OnWeaponCollected func(pickupType string)
@@ -51,8 +52,9 @@ type PickupSystem struct {
 // NewPickupSystem creates an empty pickup system for player.
 func NewPickupSystem(player *PlayerState) *PickupSystem {
 	ps := &PickupSystem{
-		Player: player,
-		active: make([]*Pickup, 0),
+		Player:    player,
+		Resources: assets.NewResourceManager(),
+		active:    make([]*Pickup, 0),
 	}
 	ps.upAxis.Set(0, 1, 0)
 	return ps
@@ -101,7 +103,7 @@ func (ps *PickupSystem) CreatePickup(pickupType string, pos *mathx.Vec3) []scene
 	p := &Pickup{Type: pickupType, SpawnScale: 1}
 	p.Position.Copy(pos)
 
-	mesh := assets.GlobalResources.GetMesh(def.MeshName)
+	mesh := ps.Resources.GetMesh(def.MeshName)
 	meshEntity := scene.NewMeshEntity(scene.TypeMesh, mathx.NewVec3(pos.X, pos.Y+hoverHeight, pos.Z), mesh,
 		func(e scene.Entity, frameTime float32) bool {
 			ps.updateEntity(p, e.GetBase(), frameTime, PickupBobbingAmplitude/PickupScale, true)

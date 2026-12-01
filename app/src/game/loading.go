@@ -54,5 +54,3 @@ func (lm *LoadingManager) LoadingCount() int {
 	return lm.loadingCount
 }
 
-// GlobalLoading is the singleton loading manager.
-var GlobalLoading = NewLoadingManager()

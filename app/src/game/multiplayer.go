@@ -1,6 +1,7 @@
 package game
 
 import (
+	"../engine/assets"
 	"../engine/mathx"
 	"../engine/scene"
 	"../engine/systems"
@@ -25,8 +26,9 @@ func newPeerState(id string) *peerState {
 // the RemotePlayer proxies (multiplayer.js). The host relays every client's
 // position to all clients and renders proxies for them like any client.
 type Multiplayer struct {
-	Scene  *scene.Scene
-	Camera *systems.Camera
+	Scene     *scene.Scene
+	Camera    *systems.Camera
+	Resources *assets.ResourceManager
 
 	// NewPeer overrides the PeerJS constructor (tests); nil uses the vendor global.
 	NewPeer systems.PeerFactory
@@ -59,6 +61,7 @@ func NewMultiplayer(s *scene.Scene, camera *systems.Camera) *Multiplayer {
 	mp := &Multiplayer{
 		Scene:      s,
 		Camera:     camera,
+		Resources:  assets.NewResourceManager(),
 		remotes:    make([]*RemotePlayer, 8),
 		peers:      make([]*peerState, 8),
 		hostSelf:   newPeerState(HostPlayerID),
@@ -262,7 +265,7 @@ func (mp *Multiplayer) ApplyState(state any) {
 		if remote == nil {
 			systems.GlobalConsole.Log("[Multiplayer] New player: " + id)
 			Vec3FromAny(&mp.scratch, p.pos)
-			remote = NewRemotePlayer(mp.Scene, id, &mp.scratch)
+			remote = NewRemotePlayer(mp.Scene, mp.Resources, id, &mp.scratch)
 			mp.addRemote(remote)
 		}
 		Vec3FromAny(&remote.Target, p.pos)

@@ -67,6 +67,7 @@ type UIManager struct {
 	dialogBtnNo  dom.HTMLElement
 
 	// Callbacks
+	State             *StateManager
 	OnVersionCheck    func()
 	OnUpdateYes       func()
 	OnSettingsChanged func()
@@ -138,7 +139,9 @@ func (ui *UIManager) Mount() {
 				switch uiAction(action) {
 				case actionStart:
 					ui.hasStarted = true
-					GlobalState.EnterGame()
+					if ui.State != nil {
+						ui.State.EnterGame()
+					}
 				case actionSettings:
 					ui.Show(MenuSettings)
 				case actionCredits:
@@ -154,7 +157,9 @@ func (ui *UIManager) Mount() {
 						ui.OnUpdateYes()
 					}
 				case actionUpdateNo:
-					GlobalState.EnterGame()
+					if ui.State != nil {
+						ui.State.EnterGame()
+					}
 				}
 			}
 		}, false)
@@ -319,6 +324,3 @@ func (ui *UIManager) HideDialog() {
 func (ui *UIManager) IsVisible() bool {
 	return ui.visible.Get()
 }
-
-// GlobalUI is the singleton UI manager.
-var GlobalUI = NewUIManager()
