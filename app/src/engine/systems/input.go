@@ -4,8 +4,6 @@ import (
 	"gofront/dom"
 	"math"
 	"strconv"
-
-	"js:./interop.d.ts"
 )
 
 const (
@@ -47,6 +45,10 @@ type InputManager struct {
 	stickEl        dom.HTMLElement
 	btnShootEl     dom.HTMLElement
 	btnJumpEl      dom.HTMLElement
+
+	// Callbacks fired by the mobile virtual action buttons.
+	OnVirtualShoot func()
+	OnVirtualJump  func()
 
 	// Touch state for the virtual look pad and joystick.
 	lookActive bool
@@ -331,7 +333,7 @@ func formatPx(v float32) string {
 	return strconv.FormatFloat(float64(v), 'f', 2, 32) + "px"
 }
 
-func (im *InputManager) bindActionButton(el dom.HTMLElement, eventName string) {
+func (im *InputManager) bindActionButton(el dom.HTMLElement, cb func()) {
 	if el == nil {
 		return
 	}
@@ -342,7 +344,9 @@ func (im *InputManager) bindActionButton(el dom.HTMLElement, eventName string) {
 		ev.preventDefault()
 		ev.stopPropagation()
 		el.classList.add("pressed")
-		window.dispatchEvent(Reflect.construct(any(window).(WindowEvents).Event, []any{eventName}).(dom.Event))
+		if cb != nil {
+			cb()
+		}
 	}, map[string]any{"passive": false})
 	el.addEventListener("touchend", release, false)
 	el.addEventListener("touchcancel", release, false)
@@ -413,8 +417,16 @@ func (im *InputManager) MountVirtualInput() {
 		}, map[string]any{"passive": false})
 	}
 
-	im.bindActionButton(im.btnShootEl, "game:shoot")
-	im.bindActionButton(im.btnJumpEl, "game:jump")
+	im.bindActionButton(im.btnShootEl, func() {
+		if im.OnVirtualShoot != nil {
+			im.OnVirtualShoot()
+		}
+	})
+	im.bindActionButton(im.btnJumpEl, func() {
+		if im.OnVirtualJump != nil {
+			im.OnVirtualJump()
+		}
+	})
 }
 
 // moveCursorEl positions the look cursor under the active touch.

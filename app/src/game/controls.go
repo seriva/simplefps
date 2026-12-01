@@ -5,12 +5,12 @@ import (
 	"strings"
 
 	"../engine/systems"
-	"js:./interop.d.ts"
 )
 
 // Controls wires DOM input events to game actions (controls.js).
 type Controls struct {
 	Weapons *WeaponSystem
+	OnJump  func()
 
 	initialized bool
 
@@ -18,7 +18,6 @@ type Controls struct {
 	onPointerLockError  func(e dom.Event)
 	onWindowFocus       func(e dom.Event)
 	onClick             func(e dom.Event)
-	onShoot             func(e dom.Event)
 	onWheel             func(e dom.Event)
 	onKeyUp             func(e dom.Event)
 	onKeyDown           func(e dom.Event)
@@ -103,9 +102,6 @@ func (c *Controls) Init() {
 		}
 		c.Shoot()
 	}
-	c.onShoot = func(e dom.Event) {
-		c.Shoot()
-	}
 	c.onWheel = func(e dom.Event) {
 		c.Scroll(e.(dom.WheelEvent).deltaY)
 	}
@@ -130,17 +126,25 @@ func (c *Controls) Init() {
 			return
 		}
 		e.preventDefault()
-		window.dispatchEvent(Reflect.construct(any(window).(WindowEvents).Event, []any{"game:jump"}).(dom.Event))
+		if c.OnJump != nil {
+			c.OnJump()
+		}
 	}
 
 	document.addEventListener("pointerlockchange", c.onPointerLockChange, false)
 	document.addEventListener("pointerlockerror", c.onPointerLockError)
 	window.addEventListener("focus", c.onWindowFocus, false)
 	window.addEventListener("click", c.onClick)
-	window.addEventListener("game:shoot", c.onShoot)
 	window.addEventListener("wheel", c.onWheel)
 	window.addEventListener("keyup", c.onKeyUp)
 	window.addEventListener("keydown", c.onKeyDown)
+
+	systems.GlobalInput.OnVirtualShoot = c.Shoot
+	systems.GlobalInput.OnVirtualJump = func() {
+		if c.OnJump != nil {
+			c.OnJump()
+		}
+	}
 
 	c.initialized = true
 }
@@ -154,9 +158,10 @@ func (c *Controls) Dispose() {
 	document.removeEventListener("pointerlockerror", c.onPointerLockError)
 	window.removeEventListener("focus", c.onWindowFocus, false)
 	window.removeEventListener("click", c.onClick)
-	window.removeEventListener("game:shoot", c.onShoot)
 	window.removeEventListener("wheel", c.onWheel)
 	window.removeEventListener("keyup", c.onKeyUp)
 	window.removeEventListener("keydown", c.onKeyDown)
+	systems.GlobalInput.OnVirtualShoot = nil
+	systems.GlobalInput.OnVirtualJump = nil
 	c.initialized = false
 }

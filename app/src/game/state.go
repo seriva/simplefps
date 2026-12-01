@@ -2,11 +2,9 @@ package game
 
 import (
 	"gofront/dom"
-	"strings"
 
 	"../engine"
 	"../engine/systems"
-	"js:./interop.d.ts"
 )
 
 // GameState represents the current high-level state of the game.
@@ -43,23 +41,6 @@ const (
 	MenuUpdate
 )
 
-// menuFromName maps an external menu name (the changestate event's
-// detail.menu) to a MenuID. Unknown names, including "", return MenuMain and
-// false.
-func menuFromName(name string) (MenuID, bool) {
-	switch name {
-	case "MAIN_MENU":
-		return MenuMain, true
-	case "SETTINGS_MENU":
-		return MenuSettings, true
-	case "CREDITS_MENU":
-		return MenuCredits, true
-	case "UPDATE_MENU":
-		return MenuUpdate, true
-	}
-	return MenuMain, false
-}
-
 // StateListener is a callback function invoked on state transitions.
 type StateListener func(GameState)
 
@@ -69,9 +50,7 @@ type StateManager struct {
 	isBlurred bool
 	canvasEl  dom.HTMLElement
 
-	CanPause      func() bool
-	onChangeState func(e dom.Event)
-	initialized   bool
+	CanPause func() bool
 }
 
 // NewStateManager creates a new StateManager defaulting to StateMenu.
@@ -175,49 +154,6 @@ func (s *StateManager) getCanvas() dom.HTMLElement {
 		}
 	}
 	return s.canvasEl
-}
-
-// Init registers the window changestate event listener.
-func (s *StateManager) Init() {
-	if window == nil || s.initialized {
-		return
-	}
-	s.onChangeState = func(e dom.Event) {
-		if e == nil {
-			return
-		}
-		ce := e.(dom.CustomEvent)
-		if ce.detail == nil {
-			return
-		}
-		detail := ce.detail.(UIStateDetail)
-		stateStr := strings.ToUpper(detail.state)
-		if stateStr == "MENU" {
-			name := ""
-			if any(detail.menu) != nil && detail.menu != "" {
-				name = detail.menu
-			}
-			menu, ok := menuFromName(name)
-			if !ok && name != "" {
-				systems.GlobalConsole.Warn("[State] Unknown menu " + name + ", showing the main menu")
-			}
-			s.EnterMenu(menu)
-		} else if stateStr == "GAME" {
-			s.EnterGame()
-		}
-	}
-	window.addEventListener("changestate", s.onChangeState, false)
-	s.initialized = true
-}
-
-// Dispose removes the window changestate listener.
-func (s *StateManager) Dispose() {
-	if window == nil || !s.initialized {
-		return
-	}
-	window.removeEventListener("changestate", s.onChangeState, false)
-	s.onChangeState = nil
-	s.initialized = false
 }
 
 // GlobalState is the singleton state manager.

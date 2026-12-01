@@ -1,8 +1,6 @@
 package game
 
 import (
-	"gofront/dom"
-
 	"../engine"
 	"../engine/assets"
 	"../engine/mathx"
@@ -35,8 +33,6 @@ type Game struct {
 
 	// JS-side copy of the WASM controller position for this frame.
 	playerPos mathx.Vec3
-
-	onJump func(dom.Event)
 }
 
 // NewGame builds the gameplay systems around a scene and camera.
@@ -51,6 +47,7 @@ func NewGame(s *scene.Scene, camera *systems.Camera) *Game {
 	g.Pickups = NewPickupSystem(g.Player)
 	g.Arena = NewArena(s, camera, g.Pickups)
 	g.Controls = NewControls(g.Weapons)
+	g.Controls.OnJump = g.Jump
 	g.Multiplayer = NewMultiplayer(s, camera)
 
 	g.Pickups.OnWeaponCollected = func(pickupType string) {
@@ -73,17 +70,12 @@ func NewGame(s *scene.Scene, camera *systems.Camera) *Game {
 	return g
 }
 
-// Init installs the scene as the render source, binds the controller (if
-// already spawned) and registers the jump listener.
+// Init installs the scene as the render source and binds the controller (if
+// already spawned).
 func (g *Game) Init() {
 	g.bindController()
 	engine.ActiveScene = g.Scene
 	g.Multiplayer.Init()
-
-	if window != nil && g.onJump == nil {
-		g.onJump = func(e dom.Event) { g.Jump() }
-		window.addEventListener("game:jump", g.onJump)
-	}
 }
 
 // bindController points the FPS controller at the scene's static world for
@@ -114,15 +106,11 @@ func (g *Game) syncCameraOut() {
 	g.Camera.UpVector.Copy(&pose.Up)
 }
 
-// Dispose removes the jump listener and tears down networking.
+// Dispose tears down networking and state callbacks.
 func (g *Game) Dispose() {
 	g.Multiplayer.Disconnect()
 	if GlobalState.CanPause != nil {
 		GlobalState.CanPause = nil
-	}
-	if window != nil && g.onJump != nil {
-		window.removeEventListener("game:jump", g.onJump)
-		g.onJump = nil
 	}
 }
 

@@ -67,7 +67,6 @@ async func boot() any {
 	)
 
 	g.Controls.Init()
-	game.GlobalState.Init()
 	g.Init()
 	game.GlobalUpdate.Init()
 

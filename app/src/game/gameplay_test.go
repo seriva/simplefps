@@ -748,9 +748,7 @@ func TestControlsHandlers(t *testing.T) {
 	}
 
 	jumps := 0
-	onJump := func(e dom.Event) { jumps++ }
-	window.addEventListener("game:jump", onJump)
-	defer window.removeEventListener("game:jump", onJump)
+	c.OnJump = func() { jumps++ }
 	jump := systems.ActiveSettings.Jump
 	c.onKeyDown(fakeEvent(map[string]any{"keyCode": jump, "repeat": true, "preventDefault": preventDefault}))
 	c.onKeyDown(fakeEvent(map[string]any{"keyCode": jump + 1, "repeat": false, "preventDefault": preventDefault}))

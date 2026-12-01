@@ -15,7 +15,6 @@ interface ChromePerformance {
 // Event constructors exposed on window (needed under jsdom where globalThis
 // holds Node's Event rather than the jsdom window's).
 interface WindowEvents {
-	Event: any;
 	KeyboardEvent: any;
 	MouseEvent: any;
 }
