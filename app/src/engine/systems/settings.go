@@ -104,10 +104,11 @@ func storage() dom.Storage {
 // ApplyJSON merges a stored JSON object over the current values; unknown keys are
 // ignored by consumers and missing keys keep their defaults. IsMobile is never
 // taken from storage.
-func (s *EngineSettings) ApplyJSON(stored string) {
+func (s *EngineSettings) ApplyJSON(stored string) error {
 	isMobile := s.IsMobile
-	json.Unmarshal([]byte(stored), s)
+	err := json.Unmarshal([]byte(stored), s)
 	s.IsMobile = isMobile
+	return err
 }
 
 // ToJSON serialises the settings for storage.
@@ -129,7 +130,9 @@ func (s *EngineSettings) Load() {
 	stored := st.getItem(settingsStorageKey)
 	if stored != nil {
 		console.log("[Settings] Using stored settings")
-		s.ApplyJSON(stored)
+		if err := s.ApplyJSON(stored); err != nil {
+			console.warn("[Settings] Failed to parse stored settings, keeping defaults:", err)
+		}
 		return
 	}
 	console.log("[Settings] Using default settings")

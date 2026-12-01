@@ -194,6 +194,10 @@ func (t *Texture) LoadImageTexture(imageData any) {
 		if bm.close != nil {
 			bm.close()
 		}
+	}).catch(func(err any) {
+		if console != nil && console.warn != nil {
+			console.warn("[Texture] Failed to decode image", err)
+		}
 	})
 }
 

@@ -125,10 +125,26 @@ func TestConsoleToggleAndMount(t *testing.T) {
 	}
 }
 
-func TestEscapeConsoleHTML(t *testing.T) {
-	escaped := escapeConsoleHTML("<script>alert('xss') & test</script>")
-	if strings.Contains(escaped, "<script>") || strings.Contains(escaped, "& ") {
-		t.Errorf("HTML characters were not properly escaped: %s", escaped)
+func TestConsoleLogRendersTextSafely(t *testing.T) {
+	if document == nil {
+		return
+	}
+	document.body.innerHTML = ""
+	cm := NewConsoleManager()
+	cm.Mount()
+
+	raw := "<script>alert('xss') & test</script>"
+	cm.Log(raw)
+
+	logsEl := document.getElementById("console-logs")
+	if logsEl == nil {
+		t.Fatal("Expected console-logs element in DOM")
+	}
+	if logsEl.querySelector("script") != nil {
+		t.Fatal("Log message must render as text, not HTML")
+	}
+	if !strings.Contains(logsEl.textContent, raw) {
+		t.Errorf("Expected textContent %q to contain %q", logsEl.textContent, raw)
 	}
 }
 

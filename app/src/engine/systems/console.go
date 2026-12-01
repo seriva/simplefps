@@ -40,7 +40,6 @@ type ConsoleManager struct {
 
 	// Cached DOM elements
 	contentEl dom.HTMLElement
-	logsEl    dom.HTMLElement
 	inputEl   dom.HTMLInputElement
 
 	onKeyDown func(dom.Event)
@@ -59,13 +58,6 @@ func NewConsoleManager() *ConsoleManager {
 	}
 }
 
-func escapeConsoleHTML(s string) string {
-	s = strings.ReplaceAll(s, "&", "&amp;")
-	s = strings.ReplaceAll(s, "<", "&lt;")
-	s = strings.ReplaceAll(s, ">", "&gt;")
-	return s
-}
-
 // Mount mounts the debug console template and styles to the DOM.
 func (cm *ConsoleManager) Mount() {
 	if document == nil || cm.mounted {
@@ -75,7 +67,6 @@ func (cm *ConsoleManager) Mount() {
 	gom.MountTo("body", ConsoleView(cm.visible), refs)
 
 	cm.contentEl = refs["content"].(dom.HTMLElement)
-	cm.logsEl = refs["logs"].(dom.HTMLElement)
 	cm.inputEl = refs["input"].(dom.HTMLInputElement)
 
 	if cm.inputEl != nil {
@@ -114,6 +105,9 @@ func (cm *ConsoleManager) Mount() {
 	}
 
 	cm.mounted = true
+	if len(cm.logs) > 0 {
+		cm.updateLogDOM()
+	}
 }
 
 func (cm *ConsoleManager) navigateHistory(up bool) {
@@ -185,18 +179,10 @@ func (cm *ConsoleManager) AddLog(message, color string) {
 }
 
 func (cm *ConsoleManager) updateLogDOM() {
-	if cm.logsEl == nil {
+	if !cm.mounted || document == nil {
 		return
 	}
-	var sb strings.Builder
-	for i := 0; i < len(cm.logs); i++ {
-		sb.WriteString("<span style=\"color: ")
-		sb.WriteString(cm.logs[i].Color)
-		sb.WriteString("\">")
-		sb.WriteString(escapeConsoleHTML(cm.logs[i].Message))
-		sb.WriteString("<br /></span>")
-	}
-	cm.logsEl.innerHTML = sb.String()
+	gom.Mount("#console-logs", ConsoleLogs(cm.logs))
 	if cm.contentEl != nil {
 		cm.contentEl.scrollTop = float64(cm.contentEl.scrollHeight)
 	}

@@ -60,6 +60,12 @@ func TestSettingsApplyJSONPartialAndMobile(t *testing.T) {
 	if s.RenderScale != 0.5 {
 		t.Errorf("Missing keys must keep defaults, RenderScale=%f", s.RenderScale)
 	}
+	if err := s.ApplyJSON("{invalid"); err == nil {
+		t.Error("Expected error on malformed JSON")
+	}
+	if s.Gamma != float32(2.2) {
+		t.Errorf("Malformed JSON must not overwrite existing values, Gamma=%f", s.Gamma)
+	}
 }
 
 func TestSettingsHeadless(t *testing.T) {

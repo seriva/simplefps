@@ -115,6 +115,10 @@ func NewSound(file string, volume, speed float32, loop, cached bool) *Sound {
 	s.gain.connect(ctx.destination)
 	loadAudioBuffer(file).then(func(buffer any) {
 		s.buffer = buffer
+	}).catch(func(err any) {
+		if console != nil && console.warn != nil {
+			console.warn("[Sound] Failed to decode: "+file, err)
+		}
 	})
 	return s
 }
