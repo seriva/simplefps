@@ -1,7 +1,6 @@
 package game
 
 import (
-	"math"
 	"testing"
 
 	"../engine/mathx"
@@ -86,47 +85,27 @@ func newTestMultiplayer() (*Multiplayer, *fakePeer, *systems.Camera) {
 func posPacket(x, y, z float64) map[string]any {
 	return map[string]any{"type": systems.NetMsgPosition, "payload": map[string]any{
 		"pos": []float64{x, y, z},
-		"rot": []float64{0, 90, 0},
 	}}
 }
 
 func playerEntry(id string, x, y, z float64) map[string]any {
-	return map[string]any{"id": id, "pos": []float64{x, y, z}, "rot": []float64{0, 0, 0}}
+	return map[string]any{"id": id, "pos": []float64{x, y, z}}
+}
+
+// netState builds a decoded STATE from (id, x) pairs at y = z = 0.
+func netState(ids []string, xs []float32) *systems.NetState {
+	st := systems.NewNetState()
+	for i := range ids {
+		st.Players[i].ID = ids[i]
+		st.Players[i].Pos.Set(xs[i], 0, 0)
+	}
+	st.Count = len(ids)
+	return st
 }
 
 func meshCount(s *scene.Scene) int {
 	_, n := s.GetEntities(scene.TypeMesh)
 	return n
-}
-
-// ---------------------------------------------------------------------------
-// netvalidation
-// ---------------------------------------------------------------------------
-
-func TestIsVec3(t *testing.T) {
-	if !IsVec3([]float64{1, 2, 3}) || !IsVec3([]float32{1, 2, 3}) || !IsVec3([]any{1, 2, 3, 4}) {
-		t.Error("numeric array-likes of length >= 3 must validate")
-	}
-	if IsVec3(nil) || IsVec3([]float64{1, 2}) || IsVec3("abc") || IsVec3(42) {
-		t.Error("short, non-array or non-numeric values must be rejected")
-	}
-	var nan any = math.NaN()
-	if IsVec3([]any{1, nan, 3}) || IsVec3([]any{1, "2", 3}) || IsVec3([]any{nil, 2, 3}) {
-		t.Error("non-finite or non-number components must be rejected")
-	}
-
-	v := mathx.Vec3{}
-	Vec3FromAny(&v, []float64{1.5, -2, 3})
-	if v.X != 1.5 || v.Y != -2 || v.Z != 3 {
-		t.Errorf("Vec3FromAny = %v", v)
-	}
-	out := []float64{0, 0, 0}
-	Vec3ToArray(out, &v)
-	dst := []float64{0, 0, 0}
-	CopyVec3(dst, out)
-	if dst[0] != 1.5 || dst[1] != -2 || dst[2] != 3 {
-		t.Errorf("round trip = %v", dst)
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -176,20 +155,12 @@ func TestMultiplayerApplyState(t *testing.T) {
 	mp.myID = "me"
 
 	mp.ApplyState(nil)
-	mp.ApplyState(map[string]any{"players": "nope"})
 	if mp.RemoteCount() != 0 {
-		t.Fatal("invalid states must be ignored")
+		t.Fatal("nil state must be ignored")
 	}
 
-	mp.ApplyState(map[string]any{"players": []any{
-		playerEntry("me", 1, 1, 1),
-		playerEntry("a", 10, 0, 0),
-		playerEntry("b", 0, 20, 0),
-		map[string]any{"id": "bad", "pos": []float64{1}, "rot": []float64{0, 0, 0}},
-		map[string]any{"pos": []float64{1, 2, 3}, "rot": []float64{0, 0, 0}},
-		nil,
-	}})
-	if mp.RemoteCount() != 2 || mp.Remote("me") != nil || mp.Remote("bad") != nil {
+	mp.ApplyState(netState([]string{"me", "a", "b"}, []float32{1, 10, 20}))
+	if mp.RemoteCount() != 2 || mp.Remote("me") != nil {
 		t.Fatalf("expected proxies for a and b only, got %d", mp.RemoteCount())
 	}
 	if a := mp.Remote("a"); a == nil || a.Current.X != 10 || a.Target.X != 10 {
@@ -200,7 +171,7 @@ func TestMultiplayerApplyState(t *testing.T) {
 	}
 
 	// Retarget a, drop b.
-	mp.ApplyState(map[string]any{"players": []any{playerEntry("a", 50, 0, 0)}})
+	mp.ApplyState(netState([]string{"a"}, []float32{50}))
 	if mp.RemoteCount() != 1 || mp.Remote("b") != nil {
 		t.Fatal("absent players must be removed")
 	}
@@ -220,7 +191,6 @@ func TestMultiplayerApplyState(t *testing.T) {
 async func TestMultiplayerHostFlow(t *testing.T) {
 	mp, fp, cam := newTestMultiplayer()
 	cam.Position.Set(1, 2, 3)
-	cam.Rotation.Set(10, 20, 30)
 
 	pending := mp.Host()
 	if mp.IsConnected() {
@@ -242,13 +212,13 @@ async func TestMultiplayerHostFlow(t *testing.T) {
 		t.Error("second Host must be refused")
 	}
 
-	// A client joins and reports a position.
+	// A client joins and reports a position; an invalid one is dropped.
 	conn := newFakeConn("client-a", true)
 	fp.emit("connection", conn)
 	conn.emit("data", posPacket(100, 0, 0))
-	conn.emit("data", map[string]any{"type": systems.NetMsgPosition, "payload": map[string]any{"pos": []float64{1}, "rot": nil}})
-	if mp.PeerCount() != 1 {
-		t.Fatalf("expected 1 tracked peer, got %d", mp.PeerCount())
+	conn.emit("data", map[string]any{"type": systems.NetMsgPosition, "payload": map[string]any{"pos": []float64{1}}})
+	if mp.PeerCount() != 1 || mp.peers[0].pos.X != 100 {
+		t.Fatalf("expected 1 tracked peer at x=100, got %d", mp.PeerCount())
 	}
 
 	// First tick broadcasts host + client and spawns the client's proxy.
@@ -261,11 +231,11 @@ async func TestMultiplayerHostFlow(t *testing.T) {
 	if pkt["type"] != systems.NetMsgState || players.length != 2 {
 		t.Fatalf("unexpected STATE packet")
 	}
-	if players[0].id != HostPlayerID || players[0].pos[0] != 1 || players[0].pos[2] != 3 || players[0].rot[1] != 20 {
-		t.Error("host entry must carry the camera transform")
+	if players[0].id != HostPlayerID || players[0].pos[0] != 1 || players[0].pos[2] != 3 {
+		t.Error("host entry must carry the camera position")
 	}
-	if players[1].id != "client-a" || players[1].pos[0] != 100 || players[1].rot[1] != 90 {
-		t.Error("client entry must carry the last reported transform")
+	if players[1].id != "client-a" || players[1].pos[0] != 100 {
+		t.Error("client entry must carry the last reported position")
 	}
 	if mp.RemoteCount() != 1 || mp.Remote("client-a") == nil || mp.Remote(HostPlayerID) != nil {
 		t.Error("host must render a proxy for the client but not itself")
@@ -277,10 +247,11 @@ async func TestMultiplayerHostFlow(t *testing.T) {
 		t.Error("updates must be throttled to NetUpdateIntervalMs")
 	}
 
-	// Packet objects are reused between ticks.
+	// The packet is reused: the next tick rewrites the one already sent.
+	cam.Position.Set(9, 2, 3)
 	mp.UpdateAt(0.016, 1100)
-	if len(conn.sent) != 2 || conn.sent[1] != conn.sent[0] || conn.sent[1].payload != conn.sent[0].payload {
-		t.Error("broadcast must reuse the STATE packet")
+	if len(conn.sent) != 2 || players[0].pos[0] != 9 {
+		t.Error("broadcast must reuse the STATE packet in place")
 	}
 
 	// Client leaves: dropped from the packet and its proxy removed.
@@ -289,7 +260,7 @@ async func TestMultiplayerHostFlow(t *testing.T) {
 		t.Fatal("closed client must be untracked")
 	}
 	mp.UpdateAt(0.016, 1200)
-	if conn.sent[0].payload.players.length != 1 || mp.RemoteCount() != 0 || meshCount(mp.Scene) != 0 {
+	if players.length != 1 || mp.RemoteCount() != 0 || meshCount(mp.Scene) != 0 {
 		t.Error("left client must disappear from the state and the scene")
 	}
 
@@ -298,6 +269,18 @@ async func TestMultiplayerHostFlow(t *testing.T) {
 		t.Error("Disconnect must reset state and destroy the peer")
 	}
 	mp.Disconnect() // idempotent
+}
+
+func TestMultiplayerTracksAtMostMaxPeers(t *testing.T) {
+	mp, _, _ := newTestMultiplayer()
+	var pos mathx.Vec3
+	for i := 0; i < systems.MaxNetPeers+3; i++ {
+		mp.OnPeerPosition("p"+String(i), &pos)
+	}
+	if mp.PeerCount() != systems.MaxNetPeers {
+		t.Errorf("expected %d tracked peers, got %d", systems.MaxNetPeers, mp.PeerCount())
+	}
+	mp.OnPeerPosition("p0", nil) // ignored
 }
 
 async func TestMultiplayerHostFailure(t *testing.T) {
@@ -309,10 +292,9 @@ async func TestMultiplayerHostFailure(t *testing.T) {
 	}
 }
 
-async func TestMultiplayerJoinFlow(t *testing.T) {
+// joinTestSession joins "host-1" through the fake peer and opens the channel.
+async func joinTestSession(t *testing.T) (*Multiplayer, *fakePeer, *systems.Camera, *fakeConn) {
 	mp, fp, cam := newTestMultiplayer()
-	cam.Position.Set(5, 6, 7)
-
 	pending := mp.Join("host-1")
 	fp.id = "client-x"
 	fp.emit("open", "client-x")
@@ -323,6 +305,12 @@ async func TestMultiplayerJoinFlow(t *testing.T) {
 	if !ok || !mp.IsConnected() || mp.IsHost() || mp.MyID() != "client-x" {
 		t.Fatalf("join failed: ok=%v id=%q", ok, mp.MyID())
 	}
+	return mp, fp, cam, conn
+}
+
+async func TestMultiplayerJoinFlow(t *testing.T) {
+	mp, fp, cam, conn := await joinTestSession(t)
+	cam.Position.Set(5, 6, 7)
 
 	mp.UpdateAt(0.016, 1000)
 	mp.UpdateAt(0.016, 1001)
@@ -335,7 +323,7 @@ async func TestMultiplayerJoinFlow(t *testing.T) {
 	}
 	cam.Position.Set(8, 6, 7)
 	mp.UpdateAt(0.016, 1100)
-	if len(conn.sent) != 2 || conn.sent[1].payload != conn.sent[0].payload || pkt["payload"].pos[0] != 8 {
+	if len(conn.sent) != 2 || pkt["payload"].pos[0] != 8 {
 		t.Error("client must reuse and refresh the POS payload")
 	}
 
@@ -355,6 +343,32 @@ async func TestMultiplayerJoinFlow(t *testing.T) {
 	mp.Disconnect()
 	if !conn.closed || !fp.destroyed || mp.RemoteCount() != 0 || meshCount(mp.Scene) != 0 {
 		t.Error("Disconnect must close the connection and remove proxies")
+	}
+}
+
+async func TestMultiplayerRecoversWhenHostLeaves(t *testing.T) {
+	mp, fp, _, conn := await joinTestSession(t)
+	conn.emit("data", map[string]any{"type": systems.NetMsgState, "payload": map[string]any{"players": []any{
+		playerEntry(HostPlayerID, 0, 0, 0),
+	}}})
+	if mp.RemoteCount() != 1 {
+		t.Fatal("expected the host proxy")
+	}
+
+	conn.emit("close", nil)
+	if mp.IsConnected() || mp.MyID() != "" || mp.RemoteCount() != 0 || meshCount(mp.Scene) != 0 || !fp.destroyed {
+		t.Fatal("losing the host must end the session and remove proxies")
+	}
+
+	// A new session can be joined afterwards.
+	fp2 := newFakePeer()
+	mp.NewPeer = func(options any) any { return fp2 }
+	pending := mp.Join("host-2")
+	fp2.emit("open", "client-y")
+	fp2.outgoing[0].open = true
+	fp2.outgoing[0].emit("open", nil)
+	if ok := await pending; !ok || !mp.IsConnected() {
+		t.Error("Join must work again after the host left")
 	}
 }
 

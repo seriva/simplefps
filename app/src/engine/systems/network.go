@@ -1,6 +1,7 @@
 package systems
 
 import (
+	"../mathx"
 	"js:../../dependencies/peerjs.d.ts"
 	"js:./interop.d.ts"
 )
@@ -18,8 +19,38 @@ const (
 	NetRoleClient
 )
 
-// NetConnectTimeoutMs bounds how long a client waits for the host connection.
+// NetConnectTimeoutMs bounds how long Host and Connect wait for the session
+// to come up, signalling server included.
 const NetConnectTimeoutMs = 10000
+
+// MaxNetPeers caps how many clients a host accepts; further connections are
+// closed on arrival.
+const MaxNetPeers = 7
+
+// MaxNetPlayers caps the entries read from (and written to) one STATE
+// message: the host plus MaxNetPeers clients.
+const MaxNetPlayers = MaxNetPeers + 1
+
+// maxNetIDLength bounds a player id read from the wire.
+const maxNetIDLength = 64
+
+// NetPlayer is one player entry of a STATE message.
+type NetPlayer struct {
+	ID  string
+	Pos mathx.Vec3
+}
+
+// NetState is a decoded STATE message: Players[:Count] are valid. Its buffer
+// holds MaxNetPlayers entries and is reused between messages.
+type NetState struct {
+	Players []NetPlayer
+	Count   int
+}
+
+// NewNetState allocates a NetState with room for MaxNetPlayers entries.
+func NewNetState() *NetState {
+	return &NetState{Players: make([]NetPlayer, MaxNetPlayers)}
+}
 
 // PeerFactory constructs a PeerJS Peer from an options object. Injectable so
 // tests can supply a fake transport; nil falls back to DefaultPeerFactory.
@@ -63,16 +94,22 @@ func newDeferred() *deferred {
 
 // Network is the PeerJS wrapper for both the host and client roles. The host
 // keeps one DataConnection per client and relays state; a client holds a
-// single connection to the host.
+// single connection to the host. Incoming payloads are untrusted: Network
+// validates and decodes them before any callback sees them.
 type Network struct {
 	Role int
 
-	// OnStateUpdate receives the host's STATE payload (client role).
-	OnStateUpdate func(state any)
-	// OnPeerPosition receives a client's POS payload (host role).
-	OnPeerPosition func(peerID string, data any)
+	// OnStateUpdate receives the host's decoded STATE (client role). The
+	// NetState is reused for the next message.
+	OnStateUpdate func(state *NetState)
+	// OnPeerPosition receives a client's decoded position (host role). The
+	// vector is reused for the next message.
+	OnPeerPosition func(peerID string, pos *mathx.Vec3)
 	// OnPeerDisconnect fires when a client connection closes (host role).
 	OnPeerDisconnect func(peerID string)
+	// OnHostLost fires when an established connection to the host closes or
+	// fails (client role). The peer is still alive: call Disconnect.
+	OnHostLost func()
 
 	// NewPeer overrides the Peer constructor (tests); nil uses DefaultPeerFactory.
 	NewPeer PeerFactory
@@ -82,20 +119,42 @@ type Network struct {
 	clients        []PeerDataConnection
 	clientCount    int
 	connectTimer   int
+	// timeoutMs is the session timeout (NetConnectTimeoutMs; tests shorten it).
+	timeoutMs int
 
-	// Reused outgoing packets.
-	statePacket map[string]any
-	posPacket   map[string]any
+	// Reused incoming decode targets.
+	inState *NetState
+	inPos   mathx.Vec3
+
+	// Reused outgoing packets: POS {pos} and STATE {players: [{id, pos}]}.
+	posPacket     map[string]any
+	posArray      []float64
+	statePacket   map[string]any
+	statePlayers  any // JS array inside statePacket, reset in place per send
+	stateEntries  []map[string]any
+	stateEntryPos [][]float64
 }
 
 // NewNetwork creates an idle Network.
 func NewNetwork() *Network {
-	return &Network{
-		Role:        NetRoleNone,
-		clients:     make([]PeerDataConnection, 8),
-		statePacket: map[string]any{"type": NetMsgState, "payload": nil},
-		posPacket:   map[string]any{"type": NetMsgPosition, "payload": nil},
+	n := &Network{
+		Role:          NetRoleNone,
+		timeoutMs:     NetConnectTimeoutMs,
+		clients:       make([]PeerDataConnection, MaxNetPeers),
+		inState:       NewNetState(),
+		posArray:      []float64{0, 0, 0},
+		statePlayers:  []any{},
+		stateEntries:  make([]map[string]any, MaxNetPlayers),
+		stateEntryPos: make([][]float64, MaxNetPlayers),
 	}
+	n.posPacket = map[string]any{"type": NetMsgPosition, "payload": map[string]any{"pos": n.posArray}}
+	n.statePacket = map[string]any{"type": NetMsgState, "payload": map[string]any{"players": n.statePlayers}}
+	for i := 0; i < MaxNetPlayers; i++ {
+		pos := []float64{0, 0, 0}
+		n.stateEntryPos[i] = pos
+		n.stateEntries[i] = map[string]any{"id": "", "pos": pos}
+	}
+	return n
 }
 
 func (n *Network) createPeer() PeerClient {
@@ -107,8 +166,18 @@ func (n *Network) createPeer() PeerClient {
 	return p
 }
 
+// startTimeout arms the session timeout; onTimeout runs once it expires.
+func (n *Network) startTimeout(onTimeout func()) {
+	n.clearConnectTimer()
+	n.connectTimer = setTimeout(func() {
+		n.connectTimer = 0
+		GlobalConsole.Error("[Network] Connection timed out")
+		onTimeout()
+	}, n.timeoutMs)
+}
+
 // Host opens a Peer and resolves to its id once the signalling server
-// assigns one, or "" when the peer fails to open.
+// assigns one, or "" when the peer fails to open within NetConnectTimeoutMs.
 async func (n *Network) Host() string {
 	if n.peer != nil {
 		GlobalConsole.Warn("[Network] Already connected")
@@ -123,23 +192,35 @@ async func (n *Network) Host() string {
 	n.peer = peer
 
 	d := newDeferred()
+	settled := false
+	finish := func(id string) {
+		if settled {
+			return
+		}
+		settled = true
+		n.clearConnectTimer()
+		d.resolve(id)
+	}
+	n.startTimeout(func() { finish("") })
 	peer.on("open", func(id string) {
 		GlobalConsole.Log("[Network] Hosting. ID: " + id)
-		d.resolve(id)
+		finish(id)
 	})
 	peer.on("connection", func(conn PeerDataConnection) {
 		n.handleClientConnection(conn)
 	})
 	peer.on("error", func(err any) {
 		GlobalConsole.Error("[Network] Error: " + String(err))
-		d.resolve("")
+		finish("")
 	})
 	id := await d.promise
 	return id.(string)
 }
 
 // Connect opens a Peer and connects it to hostID; resolves to true once the
-// data channel is open, false on error or after NetConnectTimeoutMs.
+// data channel is open, false on error or after NetConnectTimeoutMs (counted
+// from the call, so an unreachable signalling server also times out). Once
+// connected, losing the host fires OnHostLost.
 async func (n *Network) Connect(hostID string) bool {
 	if n.peer != nil {
 		GlobalConsole.Warn("[Network] Already connected")
@@ -163,9 +244,49 @@ async func (n *Network) Connect(hostID string) bool {
 		n.clearConnectTimer()
 		d.resolve(ok)
 	}
+	// failed ends a pending connect, or reports an established one as lost.
+	failed := func(conn PeerDataConnection) {
+		if !settled {
+			finish(false)
+			return
+		}
+		n.hostLost(conn)
+	}
+	n.startTimeout(func() { finish(false) })
+
 	peer.on("open", func(id string) {
+		if settled {
+			return
+		}
 		GlobalConsole.Log("[Network] My ID: " + id)
-		n.connectToHost(hostID, finish)
+		GlobalConsole.Log("[Network] Connecting to: " + hostID)
+		conn := peer.connect(hostID, map[string]any{"reliable": true})
+		n.hostConnection = conn
+
+		conn.on("open", func() {
+			GlobalConsole.Log("[Network] Connected!")
+			finish(true)
+		})
+		conn.on("data", func(data any) {
+			if n.hostConnection != conn {
+				return
+			}
+			pkt, ok := data.(map[string]any)
+			if !ok || pkt["type"] != NetMsgState {
+				return
+			}
+			if n.OnStateUpdate != nil && DecodeState(pkt["payload"], n.inState) {
+				n.OnStateUpdate(n.inState)
+			}
+		})
+		conn.on("close", func() {
+			GlobalConsole.Log("[Network] Disconnected")
+			failed(conn)
+		})
+		conn.on("error", func(err any) {
+			GlobalConsole.Error("[Network] Error: " + String(err))
+			failed(conn)
+		})
 	})
 	peer.on("error", func(err any) {
 		GlobalConsole.Error("[Network] Error: " + String(err))
@@ -175,7 +296,26 @@ async func (n *Network) Connect(hostID string) bool {
 	return ok.(bool)
 }
 
+// hostLost drops an established host connection and notifies OnHostLost.
+// Ignored when conn is no longer the current connection (e.g. after
+// Disconnect closed it on purpose).
+func (n *Network) hostLost(conn PeerDataConnection) {
+	if n.hostConnection == nil || n.hostConnection != conn {
+		return
+	}
+	n.hostConnection = nil
+	GlobalConsole.Warn("[Network] Lost connection to host")
+	if n.OnHostLost != nil {
+		n.OnHostLost()
+	}
+}
+
 func (n *Network) handleClientConnection(conn PeerDataConnection) {
+	if n.clientCount >= MaxNetPeers {
+		GlobalConsole.Warn("[Network] Session full, refusing: " + conn.peer)
+		conn.close()
+		return
+	}
 	GlobalConsole.Log("[Network] Player connected: " + conn.peer)
 
 	if conn.open {
@@ -185,17 +325,22 @@ func (n *Network) handleClientConnection(conn PeerDataConnection) {
 	}
 
 	conn.on("data", func(data any) {
+		if !n.hasClient(conn) {
+			return
+		}
 		pkt, ok := data.(map[string]any)
 		if !ok || pkt["type"] != NetMsgPosition {
 			return
 		}
-		if n.OnPeerPosition != nil {
-			n.OnPeerPosition(conn.peer, pkt["payload"])
+		if n.OnPeerPosition != nil && DecodePosition(pkt["payload"], &n.inPos) {
+			n.OnPeerPosition(conn.peer, &n.inPos)
 		}
 	})
 	conn.on("close", func() {
+		if !n.removeClient(conn) {
+			return
+		}
 		GlobalConsole.Log("[Network] Player disconnected: " + conn.peer)
-		n.removeClient(conn)
 		if n.OnPeerDisconnect != nil {
 			n.OnPeerDisconnect(conn.peer)
 		}
@@ -205,30 +350,42 @@ func (n *Network) handleClientConnection(conn PeerDataConnection) {
 	})
 }
 
-func (n *Network) addClient(conn PeerDataConnection) {
+func (n *Network) hasClient(conn PeerDataConnection) bool {
 	for i := 0; i < n.clientCount; i++ {
 		if n.clients[i] == conn {
-			return
+			return true
 		}
 	}
-	if n.clientCount < len(n.clients) {
-		n.clients[n.clientCount] = conn
-	} else {
-		n.clients = append(n.clients, conn)
+	return false
+}
+
+// addClient registers an open connection, or closes it when the session
+// filled up while it was opening.
+func (n *Network) addClient(conn PeerDataConnection) {
+	if n.hasClient(conn) {
+		return
 	}
+	if n.clientCount >= MaxNetPeers {
+		GlobalConsole.Warn("[Network] Session full, refusing: " + conn.peer)
+		conn.close()
+		return
+	}
+	n.clients[n.clientCount] = conn
 	n.clientCount++
 	GlobalConsole.Log("[Network] Player ready: " + conn.peer)
 }
 
-func (n *Network) removeClient(conn PeerDataConnection) {
+// removeClient forgets conn and reports whether it was registered.
+func (n *Network) removeClient(conn PeerDataConnection) bool {
 	for i := 0; i < n.clientCount; i++ {
 		if n.clients[i] == conn {
 			n.clientCount--
 			n.clients[i] = n.clients[n.clientCount]
 			n.clients[n.clientCount] = nil
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func (n *Network) clearConnectTimer() {
@@ -238,45 +395,22 @@ func (n *Network) clearConnectTimer() {
 	}
 }
 
-func (n *Network) connectToHost(hostID string, finish func(ok bool)) {
-	n.connectTimer = setTimeout(func() {
-		n.connectTimer = 0
-		GlobalConsole.Error("[Network] Connection timed out")
-		finish(false)
-	}, NetConnectTimeoutMs)
-
-	GlobalConsole.Log("[Network] Connecting to: " + hostID)
-	conn := n.peer.connect(hostID, map[string]any{"reliable": true})
-	n.hostConnection = conn
-
-	conn.on("open", func() {
-		GlobalConsole.Log("[Network] Connected!")
-		finish(true)
-	})
-	conn.on("data", func(data any) {
-		pkt, ok := data.(map[string]any)
-		if !ok || pkt["type"] != NetMsgState {
-			return
-		}
-		if n.OnStateUpdate != nil {
-			n.OnStateUpdate(pkt["payload"])
-		}
-	})
-	conn.on("close", func() {
-		GlobalConsole.Log("[Network] Disconnected")
-	})
-	conn.on("error", func(err any) {
-		GlobalConsole.Error("[Network] Error: " + String(err))
-		finish(false)
-	})
-}
-
-// Broadcast sends a STATE packet to every open client connection (host only).
-func (n *Network) Broadcast(state any) {
-	if n.Role != NetRoleHost {
+// BroadcastState encodes state[:Count] (at most MaxNetPlayers entries) into
+// the reused STATE packet and sends it to every open client (host only).
+func (n *Network) BroadcastState(state *NetState) {
+	if n.Role != NetRoleHost || state == nil {
 		return
 	}
-	n.statePacket["payload"] = state
+	players := n.statePlayers
+	players.length = 0
+	count := min(state.Count, MaxNetPlayers)
+	for i := 0; i < count; i++ {
+		p := &state.Players[i]
+		entry := n.stateEntries[i]
+		entry["id"] = p.ID
+		vec3ToArray(n.stateEntryPos[i], &p.Pos)
+		players.push(entry)
+	}
 	for i := 0; i < n.clientCount; i++ {
 		conn := n.clients[i]
 		if conn.open {
@@ -285,21 +419,22 @@ func (n *Network) Broadcast(state any) {
 	}
 }
 
-// SendPosition sends a POS packet to the host (client only).
-func (n *Network) SendPosition(posData any) {
-	if n.Role != NetRoleClient || n.hostConnection == nil || !n.hostConnection.open {
+// SendPosition sends pos to the host in the reused POS packet (client only).
+func (n *Network) SendPosition(pos *mathx.Vec3) {
+	if n.Role != NetRoleClient || pos == nil || n.hostConnection == nil || !n.hostConnection.open {
 		return
 	}
-	n.posPacket["payload"] = posData
+	vec3ToArray(n.posArray, pos)
 	n.hostConnection.send(n.posPacket)
 }
 
 // Disconnect closes the host connection, destroys the peer and resets state.
+// It never fires OnHostLost.
 func (n *Network) Disconnect() {
 	n.clearConnectTimer()
-	if n.hostConnection != nil {
-		n.hostConnection.close()
+	if conn := n.hostConnection; conn != nil {
 		n.hostConnection = nil
+		conn.close()
 	}
 	if n.peer != nil {
 		n.peer.destroy()
@@ -328,4 +463,101 @@ func (n *Network) IsConnected() bool {
 // ClientCount returns the number of ready client connections (host only).
 func (n *Network) ClientCount() int {
 	return n.clientCount
+}
+
+// ---------------------------------------------------------------------------
+// Wire decoding: every incoming payload is untrusted.
+// ---------------------------------------------------------------------------
+
+// DecodePosition reads a POS payload ({pos: [x, y, z]}) into dst and reports
+// whether it was valid.
+func DecodePosition(payload any, dst *mathx.Vec3) bool {
+	if payload == nil {
+		return false
+	}
+	pos := payload.pos
+	if !isVec3(pos) {
+		return false
+	}
+	vec3FromAny(dst, pos)
+	return true
+}
+
+// DecodeState reads a STATE payload ({players: [{id, pos}]}) into dst and
+// reports whether its shape was valid. Entries with a missing, non-string,
+// empty or over-long id or an invalid position are skipped; at most
+// MaxNetPlayers entries are kept.
+func DecodeState(payload any, dst *NetState) bool {
+	dst.Count = 0
+	if payload == nil {
+		return false
+	}
+	players := payload.players
+	if players == nil || Array.isArray(players) != true {
+		return false
+	}
+	count := players.length.(int)
+	for i := 0; i < count && dst.Count < MaxNetPlayers; i++ {
+		p := players[i]
+		if p == nil || !isVec3(p.pos) {
+			continue
+		}
+		id, ok := p.id.(string)
+		if !ok || id == "" || len(id) > maxNetIDLength {
+			continue
+		}
+		entry := &dst.Players[dst.Count]
+		entry.ID = id
+		vec3FromAny(&entry.Pos, p.pos)
+		dst.Count++
+	}
+	return true
+}
+
+// isVec3 reports whether v is a JS array-like holding at least three finite
+// numbers.
+func isVec3(v any) bool {
+	switch a := v.(type) {
+	case []float64:
+		return len(a) >= 3 &&
+			Number.isFinite(a[0]) == true &&
+			Number.isFinite(a[1]) == true &&
+			Number.isFinite(a[2]) == true
+	case []float32:
+		return len(a) >= 3 &&
+			Number.isFinite(float64(a[0])) == true &&
+			Number.isFinite(float64(a[1])) == true &&
+			Number.isFinite(float64(a[2])) == true
+	case []any:
+		return len(a) >= 3 &&
+			Number.isFinite(a[0]) == true &&
+			Number.isFinite(a[1]) == true &&
+			Number.isFinite(a[2]) == true
+	}
+	return false
+}
+
+// vec3FromAny writes a validated (see isVec3) array-like into dst.
+func vec3FromAny(dst *mathx.Vec3, v any) {
+	switch a := v.(type) {
+	case []float64:
+		dst.X = float32(a[0])
+		dst.Y = float32(a[1])
+		dst.Z = float32(a[2])
+	case []float32:
+		dst.X = a[0]
+		dst.Y = a[1]
+		dst.Z = a[2]
+	case []any:
+		dst.X = float32(a[0].(float64))
+		dst.Y = float32(a[1].(float64))
+		dst.Z = float32(a[2].(float64))
+	}
+}
+
+// vec3ToArray writes v into a plain JS number array for serialisation.
+func vec3ToArray(dst []float64, v *mathx.Vec3) {
+	dst[0] = float64(v.X)
+	dst[1] = float64(v.Y)
+	dst[2] = float64(v.Z)
 }

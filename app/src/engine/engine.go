@@ -33,14 +33,18 @@ type Engine struct {
 	// DirtTexture is the lens-dirt overlay handed to the post-processing pass.
 	DirtTexture *rendering.Texture
 
+	// OnDeviceLost fires once if the GPU device is lost while running; the
+	// frame loop is already stopped. Recovery means reloading the page.
+	OnDeviceLost func()
+
+	// Both callbacks receive the frame time in seconds.
 	gameUpdate   func(dt float32)
 	alwaysUpdate func(dt float32)
 	paused       bool
 	initialized  bool
 
-	lastTime  float64
-	frameTime float32
-	rafId     int
+	lastTime float64
+	rafId    int
 
 	resizeListener func(dom.Event)
 
@@ -142,6 +146,7 @@ func (e *Engine) Init(onReady func()) {
 // InitWithBackend sets up the engine with a pre-created, ready Backend.
 func (e *Engine) InitWithBackend(backend *rendering.Backend) {
 	e.Backend = backend
+	backend.OnLost(e.deviceLost)
 	e.syncBackendSettings()
 
 	e.Camera = systems.NewCamera()
@@ -166,6 +171,15 @@ func (e *Engine) InitWithBackend(backend *rendering.Backend) {
 	}
 
 	e.Resize()
+}
+
+// deviceLost stops the frame loop and hands the failure to OnDeviceLost.
+func (e *Engine) deviceLost(reason, message string) {
+	e.Stop()
+	systems.GlobalConsole.Error("GPU device lost (" + reason + "): " + message)
+	if e.OnDeviceLost != nil {
+		e.OnDeviceLost()
+	}
 }
 
 // statsCmd toggles the debug stats overlay.
@@ -278,23 +292,26 @@ func (e *Engine) IsPaused() bool {
 	return e.paused
 }
 
-// SetCallbacks registers game tick and always-update (multiplayer) callbacks.
+// MaxFrameTime caps the frame time (seconds) handed to the update callbacks,
+// so a stalled tab does not simulate one huge step.
+const MaxFrameTime = float32(0.1)
+
+// SetCallbacks registers the game tick and always-update (multiplayer)
+// callbacks; both receive the frame time in seconds.
 func (e *Engine) SetCallbacks(update func(dt float32), always func(dt float32)) {
 	e.gameUpdate = update
 	e.alwaysUpdate = always
 }
 
 // FrameStep executes a single tick of input, callbacks, and camera updates.
+// now is the frame timestamp in milliseconds (performance.now); the callbacks
+// receive the elapsed time in seconds, capped at MaxFrameTime.
 func (e *Engine) FrameStep(now float64) {
 	if e.lastTime == 0.0 {
 		e.lastTime = now
 	}
-	dt := float32(now - e.lastTime)
-	if dt > 100.0 {
-		dt = 100.0
-	}
+	dt := min(float32((now-e.lastTime)*0.001), MaxFrameTime)
 	e.lastTime = now
-	e.frameTime = dt
 
 	e.Input.Update()
 

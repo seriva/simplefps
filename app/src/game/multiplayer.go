@@ -7,24 +7,16 @@ import (
 	"../engine/systems"
 )
 
-// peerState is the host's record of one client's last reported transform.
-// packet aliases pos/rot so the broadcast reuses the same objects every tick.
+// peerState is the host's record of one client's last reported position.
 type peerState struct {
-	id     string
-	pos    []float64
-	rot    []float64
-	packet map[string]any
-}
-
-func newPeerState(id string) *peerState {
-	ps := &peerState{id: id, pos: []float64{0, 0, 0}, rot: []float64{0, 0, 0}}
-	ps.packet = map[string]any{"id": id, "pos": ps.pos, "rot": ps.rot}
-	return ps
+	id  string
+	pos mathx.Vec3
 }
 
 // Multiplayer orchestrates hosting/joining, the 30 Hz position exchange and
-// the RemotePlayer proxies (multiplayer.js). The host relays every client's
-// position to all clients and renders proxies for them like any client.
+// the RemotePlayer proxies. The host relays every client's position to all
+// clients and renders proxies for them like any client. Wire encoding and
+// validation live in systems.Network; this type only sees decoded values.
 type Multiplayer struct {
 	Scene     *scene.Scene
 	Camera    *systems.Camera
@@ -43,17 +35,10 @@ type Multiplayer struct {
 	remoteCount int
 	stateStamp  int
 
-	// Host-only: per-client positions and the reused STATE packet.
-	peers      []*peerState
-	peerCount  int
-	hostSelf   *peerState
-	hostPacket map[string]any
-	players    any // JS array inside hostPacket, reset in place each tick
-
-	// Client-only: reused POS packet.
-	clientSelf *peerState
-
-	scratch mathx.Vec3
+	// Host-only: per-client positions and the reused outgoing STATE.
+	peers     []*peerState
+	peerCount int
+	hostState *systems.NetState
 }
 
 // NewMultiplayer creates an idle orchestrator for the given scene and camera.
@@ -62,13 +47,10 @@ func NewMultiplayer(s *scene.Scene, camera *systems.Camera) *Multiplayer {
 		Scene:      s,
 		Camera:     camera,
 		Resources:  assets.NewResourceManager(),
-		remotes:    make([]*RemotePlayer, 8),
-		peers:      make([]*peerState, 8),
-		hostSelf:   newPeerState(HostPlayerID),
-		clientSelf: newPeerState(""),
-		players:    []any{},
+		remotes:   make([]*RemotePlayer, systems.MaxNetPlayers),
+		peers:     make([]*peerState, systems.MaxNetPeers),
+		hostState: systems.NewNetState(),
 	}
-	mp.hostPacket = map[string]any{"players": mp.players}
 	return mp
 }
 
@@ -121,9 +103,10 @@ func (mp *Multiplayer) Remote(id string) *RemotePlayer {
 func (mp *Multiplayer) newNetwork() *systems.Network {
 	net := systems.NewNetwork()
 	net.NewPeer = mp.NewPeer
-	net.OnStateUpdate = func(state any) { mp.ApplyState(state) }
-	net.OnPeerPosition = func(peerID string, data any) { mp.OnPeerPosition(peerID, data) }
+	net.OnStateUpdate = func(state *systems.NetState) { mp.ApplyState(state) }
+	net.OnPeerPosition = func(peerID string, pos *mathx.Vec3) { mp.OnPeerPosition(peerID, pos) }
 	net.OnPeerDisconnect = func(peerID string) { mp.OnPeerDisconnect(peerID) }
+	net.OnHostLost = func() { mp.onHostLost(net) }
 	return net
 }
 
@@ -179,6 +162,17 @@ func (mp *Multiplayer) Disconnect() {
 	systems.GlobalConsole.Log("[Multiplayer] Disconnected")
 }
 
+// onHostLost ends a client session whose host went away, so the proxies stop
+// and Host/Join work again.
+func (mp *Multiplayer) onHostLost(net *systems.Network) {
+	if mp.network != net {
+		return
+	}
+	net.Disconnect()
+	mp.reset()
+	systems.GlobalConsole.Warn("[Multiplayer] Lost connection to host")
+}
+
 func (mp *Multiplayer) reset() {
 	mp.network = nil
 	for i := 0; i < mp.remoteCount; i++ {
@@ -217,58 +211,49 @@ func (mp *Multiplayer) UpdateAt(dt float32, nowMs float64) {
 }
 
 func (mp *Multiplayer) broadcastState() {
+	st := mp.hostState
+	host := &st.Players[0]
+	host.ID = HostPlayerID
 	if mp.Camera != nil {
-		Vec3ToArray(mp.hostSelf.pos, &mp.Camera.Position)
-		Vec3ToArray(mp.hostSelf.rot, &mp.Camera.Rotation)
+		host.Pos.Copy(&mp.Camera.Position)
 	}
-	players := mp.players
-	players.length = 0
-	players.push(mp.hostSelf.packet)
-	for i := 0; i < mp.peerCount; i++ {
-		players.push(mp.peers[i].packet)
+	st.Count = 1
+	for i := 0; i < mp.peerCount && st.Count < len(st.Players); i++ {
+		entry := &st.Players[st.Count]
+		entry.ID = mp.peers[i].id
+		entry.Pos.Copy(&mp.peers[i].pos)
+		st.Count++
 	}
-	mp.network.Broadcast(mp.hostPacket)
-	// The host renders proxies from the same packet it just sent.
-	mp.ApplyState(mp.hostPacket)
+	mp.network.BroadcastState(st)
+	// The host renders proxies from the same state it just sent.
+	mp.ApplyState(st)
 }
 
 func (mp *Multiplayer) sendPosition() {
 	if mp.Camera != nil {
-		Vec3ToArray(mp.clientSelf.pos, &mp.Camera.Position)
-		Vec3ToArray(mp.clientSelf.rot, &mp.Camera.Rotation)
+		mp.network.SendPosition(&mp.Camera.Position)
 	}
-	mp.network.SendPosition(mp.clientSelf.packet)
 }
 
-// ApplyState consumes a STATE payload ({ players: [{ id, pos, rot }] }):
-// spawns proxies for new ids, retargets known ones and removes absent ones.
-func (mp *Multiplayer) ApplyState(state any) {
+// ApplyState consumes a decoded STATE: spawns proxies for new ids, retargets
+// known ones and removes absent ones. Our own entry is skipped.
+func (mp *Multiplayer) ApplyState(state *systems.NetState) {
 	if state == nil {
 		return
 	}
-	players := state.players
-	if players == nil || Array.isArray(players) != true {
-		return
-	}
 	mp.stateStamp++
-	count := players.length.(int)
-	for i := 0; i < count; i++ {
-		p := players[i]
-		if p == nil || p.id == nil || !IsVec3(p.pos) || !IsVec3(p.rot) {
+	for i := 0; i < state.Count; i++ {
+		p := &state.Players[i]
+		if p.ID == mp.myID {
 			continue
 		}
-		if p.id == mp.myID {
-			continue
-		}
-		var id string = String(p.id)
-		remote := mp.Remote(id)
+		remote := mp.Remote(p.ID)
 		if remote == nil {
-			systems.GlobalConsole.Log("[Multiplayer] New player: " + id)
-			Vec3FromAny(&mp.scratch, p.pos)
-			remote = NewRemotePlayer(mp.Scene, mp.Resources, id, &mp.scratch)
+			systems.GlobalConsole.Log("[Multiplayer] New player: " + p.ID)
+			remote = NewRemotePlayer(mp.Scene, mp.Resources, p.ID, &p.Pos)
 			mp.addRemote(remote)
 		}
-		Vec3FromAny(&remote.Target, p.pos)
+		remote.Target.Copy(&p.Pos)
 		remote.stamp = mp.stateStamp
 	}
 	for i := mp.remoteCount - 1; i >= 0; i-- {
@@ -295,15 +280,18 @@ func (mp *Multiplayer) removeRemoteAt(i int) {
 	mp.remotes[mp.remoteCount] = nil
 }
 
-// OnPeerPosition stores a client's POS payload ({ pos, rot }) for the next
-// broadcast (host only).
-func (mp *Multiplayer) OnPeerPosition(peerID string, data any) {
-	if data == nil || !IsVec3(data.pos) || !IsVec3(data.rot) {
+// OnPeerPosition stores a client's decoded position for the next broadcast
+// (host only). At most systems.MaxNetPeers clients are tracked.
+func (mp *Multiplayer) OnPeerPosition(peerID string, pos *mathx.Vec3) {
+	if pos == nil {
 		return
 	}
 	ps := mp.peer(peerID)
 	if ps == nil {
-		ps = newPeerState(peerID)
+		if mp.peerCount >= systems.MaxNetPeers {
+			return
+		}
+		ps = &peerState{id: peerID}
 		if mp.peerCount < len(mp.peers) {
 			mp.peers[mp.peerCount] = ps
 		} else {
@@ -311,10 +299,7 @@ func (mp *Multiplayer) OnPeerPosition(peerID string, data any) {
 		}
 		mp.peerCount++
 	}
-	for k := 0; k < 3; k++ {
-		ps.pos[k] = data.pos[k].(float64)
-		ps.rot[k] = data.rot[k].(float64)
-	}
+	ps.pos.Copy(pos)
 }
 
 // OnPeerDisconnect forgets a client's position (host only).

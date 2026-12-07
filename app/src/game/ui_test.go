@@ -262,8 +262,8 @@ func assertNoUnknownKey(t *testing.T, screen string) {
 }
 
 func TestRenderedScreensHaveNoUnknownKeys(t *testing.T) {
-	// Keys used only from Go (main.go's WebGPU dialog).
-	for _, key := range []string{"RENDERER", "WEBGPU_REQUIRED"} {
+	// Keys used only from Go (main.go's fatal-error dialogs).
+	for _, key := range []string{"RENDERER", "ERROR", "WEBGPU_REQUIRED", "GPU_LOST", "LOAD_FAILED"} {
 		if Translate(key) == "*UNKNOWN KEY*" {
 			t.Errorf("translation key %q missing", key)
 		}

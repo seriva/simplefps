@@ -43,6 +43,12 @@ type Backend struct {
 	// mipmapBG* are reused by GenerateMipmaps for the per-level bind group.
 	mipmapEntries []webgpu.BindGroupEntry
 	ready         bool
+
+	// Device loss (see OnLost): handler and the recorded loss, if any.
+	onLost      func(reason, message string)
+	lost        bool
+	lostReason  string
+	lostMessage string
 }
 
 // NewBackend creates an uninitialized backend; call Init (browser) or
@@ -151,6 +157,7 @@ func (b *Backend) Init(onReady func(ok bool)) {
 func (b *Backend) InitWithDevice(device any, context any) {
 	b.Device = device.(webgpu.Device)
 	b.Context = context.(webgpu.CanvasContext)
+	b.watchDevice(b.Device)
 	b.configureContext()
 
 	whiteData := []uint8{255, 255, 255, 255}
@@ -199,6 +206,49 @@ func (b *Backend) Dispose() {
 	b.Context = nil
 	b.Adapter = nil
 	b.ready = false
+}
+
+// watchDevice logs uncaptured validation/out-of-memory errors and reports a
+// lost device through OnDeviceLost.
+func (b *Backend) watchDevice(device webgpu.Device) {
+	device.onuncapturederror = func(evt dom.Event) any {
+		if console != nil && console.error != nil {
+			console.error("[WebGPU] Uncaptured error", evt)
+		}
+		return nil
+	}
+	if device.lost != nil {
+		b.awaitDeviceLost(device)
+	}
+}
+
+async func (b *Backend) awaitDeviceLost(device webgpu.Device) {
+	info := await device.lost
+	// Dispose (or a later InitWithDevice) already let go of this device.
+	if b.Device != device {
+		return
+	}
+	b.ready = false
+	b.lost = true
+	b.lostReason = info.reason
+	b.lostMessage = info.message
+	if console != nil && console.error != nil {
+		console.error("[WebGPU] Device lost (" + info.reason + "): " + info.message)
+	}
+	if b.onLost != nil {
+		b.onLost(info.reason, info.message)
+	}
+}
+
+// OnLost registers fn to run once when the device is lost for any reason
+// other than Dispose (driver reset, GPU process crash, background eviction).
+// The backend has already stopped accepting frames (Ready is false). A loss
+// that happened before registration is reported immediately.
+func (b *Backend) OnLost(fn func(reason, message string)) {
+	b.onLost = fn
+	if b.lost && fn != nil {
+		fn(b.lostReason, b.lostMessage)
+	}
 }
 
 // BeginFrame acquires the swapchain texture and opens the command encoder.

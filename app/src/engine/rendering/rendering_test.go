@@ -211,6 +211,68 @@ func TestBackendInitWithDeviceAcceptsLowercaseDevice(t *testing.T) {
 	}
 }
 
+// nextTask resolves after pending promise continuations have run.
+func nextTask() any {
+	return Reflect.construct(Promise, []any{func(resolve func(any), reject any) {
+		setTimeout(func() { resolve(nil) }, 0)
+	}})
+}
+
+async func TestBackendReportsDeviceLost(t *testing.T) {
+	dev, b := newTestBackend(16, 16)
+	if !dev.HasErrorHandler() {
+		t.Error("backend must install an uncaptured-error handler")
+	}
+	calls := 0
+	reason := ""
+	b.OnLost(func(r, message string) {
+		calls++
+		reason = r
+	})
+	dev.Lose("unknown", "GPU process crashed")
+	await nextTask()
+	if calls != 1 || reason != "unknown" || b.Ready() {
+		t.Errorf("lost device must stop the backend and report the reason once, got %d %q", calls, reason)
+	}
+
+	// A handler registered after the loss hears about it immediately.
+	late := ""
+	b.OnLost(func(r, message string) { late = message })
+	if late != "GPU process crashed" {
+		t.Error("late OnLost must report an earlier loss")
+	}
+}
+
+async func TestRenderSkipsFramesAfterDeviceLost(t *testing.T) {
+	dev, b := newTestBackend(64, 32)
+	r := NewRenderer(b)
+	r.Init(64, 32, false)
+	dev.ResetFrame()
+	r.Render(newTestCamera(), newTestScene(), defaultRenderOptions(false), 0)
+	if dev.Submits != 1 {
+		t.Fatalf("expected one submit before the loss, got %d", dev.Submits)
+	}
+	dev.Lose("unknown", "")
+	await nextTask()
+	dev.ResetFrame()
+	r.Render(newTestCamera(), newTestScene(), defaultRenderOptions(false), 0)
+	if dev.Submits != 0 {
+		t.Error("Render must skip frames once the device is lost")
+	}
+}
+
+async func TestBackendDisposeDoesNotReportDeviceLost(t *testing.T) {
+	dev, b := newTestBackend(16, 16)
+	lost := false
+	b.OnLost(func(reason, message string) { lost = true })
+	b.Dispose()
+	dev.Lose("destroyed", "")
+	await nextTask()
+	if lost {
+		t.Error("Dispose must not report the device as lost")
+	}
+}
+
 func TestBackendInitWithDeviceCreatesDefaults(t *testing.T) {
 	dev, b := newTestBackend(64, 32)
 	if !b.Ready() {

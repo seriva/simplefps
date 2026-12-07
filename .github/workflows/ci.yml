@@ -34,7 +34,7 @@ jobs:
         cache: 'npm'
 
     - name: Install dependencies
-      run: npm install
+      run: npm ci
 
     - name: Auto-format and Migrate (Dependabot only)
       if: github.actor == 'dependabot[bot]'
@@ -62,6 +62,9 @@ jobs:
     - name: Test (jsdom)
       run: npm run test:dom
 
+    - name: Performance gates (zero-alloc, SIMD canary)
+      run: npm run test:perf
+
   build:
     needs: [check]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -78,7 +81,7 @@ jobs:
         cache: 'npm'
 
     - name: Install dependencies
-      run: npm install
+      run: npm ci
 
     - name: Build
       run: npm run build

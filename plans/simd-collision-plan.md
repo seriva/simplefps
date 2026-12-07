@@ -2,7 +2,7 @@
 
 **Version:** continuous  
 **Status:** Draft (2026-10-21; re-checked 2026-10-23)  
-**Related:** Preceded by [`gofront-v1.8.0-adoption-plan.md`](gofront-v1.8.0-adoption-plan.md) (requires `gofront@^1.8.0` array/pointer fixes and Phase 6.1 `Mask32x4`/`bitselect`); SIMD Skinning (A/B perf harness and SIMD rule check); replaces Phases 3–4 of withdrawn `simd-adoption-plan.md`
+**Related:** Preceded by [`gofront-v1.8.0-adoption-plan.md`](archive/gofront-v1.8.0-adoption-plan.md) (requires `gofront@^1.8.0` array/pointer fixes and Phase 6.1 `Mask32x4`/`bitselect`); SIMD Skinning (A/B perf harness and SIMD rule check); replaces Phases 3–4 of withdrawn `simd-adoption-plan.md`
 
 ---
 
@@ -38,7 +38,7 @@ The expected whole-cast ceiling is ≈ 1.3–1.45×.
 
 ## Verified Gaps & Baseline Audit
 
-Probes ran on 2026-10-21 against GoFront `f69c67a` (the merge of the old, pre-restructure "Phase 0.5"; the array/pointer fixes it carried are now GoFront Phases 0.1 and 0.5) and 1.7.0, release builds. On 2026-10-23 the source references were re-checked against SimpleFPS `00e87c4`, and the hybrid SH-Flat/SH-Map A/B and zero-alloc numbers were re-run against GoFront `e3a1a62` (SH-Flat 0.987×, SH-Map 0.983× vs 1.7.0; raycast still 2,960 B per 100k casts, see [`gofront-v1.8.0-adoption-plan.md`](gofront-v1.8.0-adoption-plan.md)). The kernel rows were not re-run: `tests/perf/simd-kernels.js` gates `tri` on the GoFront *package version*, which is still 1.7.0 on `e3a1a62`, so it skips.
+Probes ran on 2026-10-21 against GoFront `f69c67a` (the merge of the old, pre-restructure "Phase 0.5"; the array/pointer fixes it carried are now GoFront Phases 0.1 and 0.5) and 1.7.0, release builds. On 2026-10-23 the source references were re-checked against SimpleFPS `00e87c4`, and the hybrid SH-Flat/SH-Map A/B and zero-alloc numbers were re-run against GoFront `e3a1a62` (SH-Flat 0.987×, SH-Map 0.983× vs 1.7.0; raycast still 2,960 B per 100k casts, see [`gofront-v1.8.0-adoption-plan.md`](archive/gofront-v1.8.0-adoption-plan.md)). The kernel rows were not re-run: `tests/perf/simd-kernels.js` gates `tri` on the GoFront *package version*, which is still 1.7.0 on `e3a1a62`, so it skips.
 
 | Area | Finding | Evidence & Probe Reference |
 |---|---|---|
@@ -82,7 +82,7 @@ Probes ran on 2026-10-21 against GoFront `f69c67a` (the merge of the old, pre-re
 
 > **Execution notes (for `/execute-plan` and `/dev-loop`):**
 > - Epic branch `feat/simd-collision` off `main`, phase branches `feat/simd-collision-phase-<N>`.
-> - **Entry gate for Phase 1:** `npm ls gofront` reports ≥ 1.8.0 on `main` (i.e. [`gofront-v1.8.0-adoption-plan.md`](gofront-v1.8.0-adoption-plan.md) is merged), and `node tests/perf/simd-kernels.js` runs the `tri` kernel instead of skipping it. If either fails, do not branch; report blocked.
+> - **Entry gate for Phase 1:** `npm ls gofront` reports ≥ 1.8.0 on `main` (i.e. [`gofront-v1.8.0-adoption-plan.md`](archive/gofront-v1.8.0-adoption-plan.md) is merged), and `node tests/perf/simd-kernels.js` runs the `tri` kernel instead of skipping it. If either fails, do not branch; report blocked.
 > - `/dev-loop` runs the `AGENTS.md` pre-commit gate (`lefthook run pre-commit && npm test && npm run test:dom`) on every task. Each task's **Test** names only the extra commands (perf, e2e) that gate does not cover.
 > - `/dev-loop` writes one `CHANGELOG.md` entry per phase on the phase's last task (`/dev-loop` Step 2). Updating plan status to `Completed` and updating the roadmap happen in `/execute-plan` Step 4, so there is no close-out task.
 > - **Gate misses:** if a gate is missed, stop and report; do not delete code without the user's decision.

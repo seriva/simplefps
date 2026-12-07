@@ -4,6 +4,7 @@ import (
 	"gofront/dom"
 	"strings"
 	"testing"
+	"time"
 
 	"./mathx"
 	"./rendering"
@@ -124,10 +125,29 @@ func TestEngineLifecycle(t *testing.T) {
 		t.Error("Expected alwaysUpdate callback to be called")
 	}
 
+	// Callbacks receive seconds, capped at MaxFrameTime.
+	var gameDt, alwaysDt float32
+	e.SetCallbacks(
+		func(dt float32) { gameDt = dt },
+		func(dt float32) { alwaysDt = dt },
+	)
+	e.FrameStep(1032.0)
+	if gameDt < 0.0159 || gameDt > 0.0161 || alwaysDt != gameDt {
+		t.Errorf("expected dt of 0.016 s in both callbacks, got %f / %f", gameDt, alwaysDt)
+	}
+	e.FrameStep(6032.0)
+	if gameDt != MaxFrameTime || alwaysDt != MaxFrameTime {
+		t.Errorf("expected dt capped at %f s, got %f / %f", MaxFrameTime, gameDt, alwaysDt)
+	}
+	e.SetCallbacks(
+		func(dt float32) { gameUpdated = true },
+		func(dt float32) { alwaysUpdated = true },
+	)
+
 	e.Pause(true)
 	gameUpdated = false
 	alwaysUpdated = false
-	e.FrameStep(1032.0)
+	e.FrameStep(6048.0)
 	if gameUpdated {
 		t.Error("Expected gameUpdate NOT to be called when paused")
 	}
@@ -293,4 +313,18 @@ func TestStartRequiresScene(t *testing.T) {
 		t.Fatalf("Start with a scene must succeed, got %v", err)
 	}
 	e.Stop()
+}
+
+async func TestEngineReportsDeviceLost(t *testing.T) {
+	dev, b := newEngineBackend()
+	e := New()
+	lost := 0
+	e.OnDeviceLost = func() { lost++ }
+	e.InitWithBackend(b)
+	dev.Lose("unknown", "GPU process crashed")
+	await time.Sleep(time.Millisecond) // let the lost promise settle
+	if lost != 1 || e.rafId != 0 {
+		t.Error("device loss must stop the frame loop and notify OnDeviceLost")
+	}
+	e.Dispose()
 }

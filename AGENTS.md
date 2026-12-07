@@ -36,7 +36,7 @@
 
 - **Release Model**: Continuous (`plans/`)
 
-SimpleFPS is an arena-based first-person shooter with WebGPU rendering, distributed as a PWA for Desktop, Android, and iOS. It is written in [GoFront](https://github.com/seriva/gofront) (Go syntax compiled to a seamless hybrid of JavaScript and WebAssembly); collision and physics run in WebAssembly (WasmGC), mathx in both targets, and the rest in JavaScript. The rewrite from ES6 modules is complete — see `plans/archive/gofront-rewrite-plan.md` for the design decisions and phase history.
+SimpleFPS is an arena-based first-person shooter with WebGPU rendering, distributed as a PWA for Desktop, Android, and iOS. It is written in [GoFront](https://github.com/seriva/gofront) (Go syntax compiled to a seamless hybrid of JavaScript and WebAssembly); collision and physics run in WebAssembly (WasmGC), mathx in both targets, and the rest in JavaScript. The rewrite from ES6 modules is complete; `CHANGELOG.md` summarises it and git history holds the details (the rewrite plan itself was not kept).
 
 ## Tech Stack
 - **Language**: GoFront (`.go` packages compiled to ES modules and WebAssembly GC modules; `.templ` for UI components). No JavaScript under `app/src`; the only JS files are `tests/**` , `playwright.config.js` and the asset converters in `scripts/`.

@@ -11,7 +11,7 @@ import (
 // Fixed-step simulation (game.js).
 const (
 	FixedDT  = float32(1.0 / 120.0)
-	MaxAccum = float32(0.1) // matches the engine's 100ms frame cap
+	MaxAccum = engine.MaxFrameTime
 )
 
 // Game ties the gameplay systems together: arena, player controller,
@@ -181,15 +181,14 @@ func (g *Game) SpawnPlayer() {
 	g.Projectiles.Reset()
 }
 
-// Update is the per-frame gameplay tick (frameTime in ms): look, movement
+// Update is the per-frame gameplay tick (dt in seconds): look, movement
 // input, fixed-step physics, camera sync, pickups and scene update. It owns
 // the per-frame Camera.Update (the engine skips its own while the tick runs).
 // Multiplayer is ticked separately via engine.SetCallbacks' always-update so
 // networking continues while the engine is paused.
-func (g *Game) Update(frameTime float32) {
-	if g.Engine.IsPaused() {
-		return
-	}
+func (g *Game) Update(dt float32) {
+	// Scene entities count time in milliseconds.
+	frameTimeMs := dt * 1000
 
 	if !g.State.CanUseGameplayInput() {
 		g.accum = 0
@@ -198,13 +197,12 @@ func (g *Game) Update(frameTime float32) {
 		}
 		if g.Multiplayer != nil && g.Multiplayer.IsConnected() {
 			if g.Scene != nil {
-				g.Scene.Update(frameTime)
+				g.Scene.Update(frameTimeMs)
 			}
 		}
 		return
 	}
 
-	ft := frameTime / 1000
 	input := g.Engine.Input
 	settings := systems.ActiveSettings
 
@@ -235,7 +233,7 @@ func (g *Game) Update(frameTime float32) {
 		}
 	}
 
-	g.accum += ft
+	g.accum += dt
 	if g.accum > MaxAccum {
 		g.accum = MaxAccum
 	}
@@ -249,7 +247,7 @@ func (g *Game) Update(frameTime float32) {
 	}
 
 	if g.Controller != nil {
-		g.Controller.SyncCamera(ft)
+		g.Controller.SyncCamera(dt)
 		if g.Camera != nil {
 			g.syncCameraOut()
 		}
@@ -264,6 +262,6 @@ func (g *Game) Update(frameTime float32) {
 	}
 
 	if g.Scene != nil {
-		g.Scene.Update(frameTime)
+		g.Scene.Update(frameTimeMs)
 	}
 }

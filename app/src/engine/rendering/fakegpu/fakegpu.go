@@ -6,6 +6,8 @@
 // which compile to plain JS property access.
 package fakegpu
 
+import "js:./interop.d.ts"
+
 // DrawRecord captures one draw/drawIndexed call.
 type DrawRecord struct {
 	Pass          string
@@ -280,6 +282,12 @@ func (q *FakeQueue) submit(buffers any) {
 // Device is a fake GPUDevice that records resource creation and encoding.
 type Device struct {
 	queue *FakeQueue
+	// lost stands in for the GPUDevice.lost promise; Lose settles it.
+	lost        any
+	resolveLost func(any)
+	lostInfo    *FakeLostInfo
+	// onuncapturederror is the handler the backend installs (nil until then).
+	onuncapturederror any
 
 	Buffers           []*FakeBuffer
 	Textures          []*FakeTexture
@@ -320,8 +328,30 @@ func NewDevice() *Device {
 		Dispatches:    make([]DispatchRecord, 0),
 	}
 	d.queue = &FakeQueue{dev: d}
+	d.lost = Reflect.construct(Promise, []any{func(resolve func(any), reject any) {
+		d.resolveLost = resolve
+	}})
 	return d
 }
+
+// FakeLostInfo is a fake GPUDeviceLostInfo.
+type FakeLostInfo struct {
+	reason  string
+	message string
+}
+
+// Lose settles the device's lost promise with reason and message, as a
+// browser does when the GPU process resets or the device is destroyed.
+func (d *Device) Lose(reason, message string) {
+	if d.lostInfo != nil {
+		return
+	}
+	d.lostInfo = &FakeLostInfo{reason: reason, message: message}
+	d.resolveLost(d.lostInfo)
+}
+
+// HasErrorHandler reports whether an uncaptured-error handler is installed.
+func (d *Device) HasErrorHandler() bool { return d.onuncapturederror != nil }
 
 func labelOf(desc any) string {
 	if desc != nil && desc.label != nil {

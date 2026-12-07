@@ -79,6 +79,8 @@ Each package declares where it runs with a `//gofront:target` directive on its f
 4. `app.NewDefaultGame()`, `g.Load("demo")` (arena, scene contents), `eng.SetCallbacks(g.Update, g.Multiplayer.Update)`, `g.Init()` (sets `eng.Scene = g.Scene`).
 5. `eng.Start()` — returns `ErrNoScene` (also logged to the console) if no scene is installed; otherwise schedules `requestAnimationFrame`.
 
+A missing WebGPU adapter, a failed arena load or a failed `Start` hides the loading screen and shows a dialog that offers a reload. So does losing the GPU device later (see [Backend](#backend)).
+
 Each animation frame (`eng.frameLoop`):
 
 ```
@@ -88,9 +90,9 @@ RenderFrame(t)         copy camera matrices into CameraView, copy settings into 
 eng.Stats.Update
 ```
 
-`alwaysUpdate` (multiplayer) keeps ticking while the game is paused in a menu; `gameUpdate` does not. `dt` is clamped to 100 ms.
+`alwaysUpdate` (multiplayer) keeps ticking while the game is paused in a menu; `gameUpdate` does not. Both receive `dt` in seconds, clamped to `engine.MaxFrameTime` (0.1 s).
 
-`game.Game.Update(frameTimeMs)` accumulates time and runs the simulation at a fixed `FixedDT = 1/120 s`: controller update and move, then projectiles. After the fixed steps it syncs the camera from the controller, updates pickups against the player position, and calls `Scene.Update`, which runs entity callbacks, removes dead entities, culls, samples ambient probes and resolves drop-shadow heights for the frame that is about to be rendered.
+`game.Game.Update(dt)` accumulates time and runs the simulation at a fixed `FixedDT = 1/120 s`: controller update and move, then projectiles. After the fixed steps it syncs the camera from the controller, updates pickups against the player position, and calls `Scene.Update` (scene entities count time in milliseconds, so this is the one place seconds are converted), which runs entity callbacks, removes dead entities, culls, samples ambient probes and resolves drop-shadow heights for the frame that is about to be rendered.
 
 ## Rendering
 
@@ -99,6 +101,8 @@ eng.Stats.Update
 ### Backend
 
 `rendering.Backend` (`rendering/backend.go`) is the only code that talks to WebGPU. It is a thin, typed wrapper over `WebGPUDevice`/`WebGPUQueue`/`GPUCanvasContext` (declared in `rendering/interop.d.ts` as plain interfaces; GoFront's built-in `GPUDevice` type is not used because its runtime type check rejects a standard browser device): lifecycle (`Init` → `requestAdapter`/`requestDevice`/`configure`, `InitWithDevice` for tests, `BeginFrame`/`EndFrame` around one `GPUCommandEncoder` and one `queue.submit` per frame, `Resize`, `Dispose`), resource creation (`CreateBuffer`/`CreateFloatBuffer`/`CreateIndexBuffer`, `WriteBuffer*`, `CreateGPUTexture`/`WriteTexture`/`CopyImageToTexture`/`GenerateMipmaps`, `CreateSampler`, `CreateShaderModule`, `CreateBindGroupLayout`/`CreatePipelineLayout`/`CreateBindGroup`) and canvas geometry (`RenderScale`, `DoFSR`, swapchain vs. render size). There is no generic `RenderBackend` interface and no `any` handles: everything above the backend holds real `GPUBuffer`/`GPUTexture`/`GPURenderPipeline` values. Usage flags, formats and bind-group slots are Go constants in `rendering/gpu.go` so headless tests never need the WebGPU globals.
+
+The backend logs uncaptured WebGPU errors and watches `device.lost`. When the device is lost for any reason other than `Dispose`, `Ready()` turns false, `Renderer.Render` skips frames, and the handler registered with `Backend.OnLost` runs (immediately if the loss came first). The engine uses it to stop the frame loop and call `Engine.OnDeviceLost`, which `main` turns into a reload dialog.
 
 `rendering/fakegpu` is an in-memory `GPUDevice` written in Go. It implements the subset of the WebGPU API the backend uses and records what happens (buffers, textures, pipelines, bind groups, passes, draws, dispatches, writes, submits). `Backend.InitWithDevice(fakeDevice, fakeContext)` wires it in; the `rendering`, `scene`, `engine` and `assets` test suites render real frames against it and assert on pass order, pipeline selection, `ObjectData` contents and resource counts.
 
@@ -263,7 +267,7 @@ sequenceDiagram
     participant C as Client
     participant H as Host
     loop every 33 ms (NetUpdateIntervalMs)
-        C->>H: POS { pos, rot }
+        C->>H: POS { pos }
         H->>H: store in peers[] slot
         H->>C: STATE { players: [...] }
         C->>C: ease RemotePlayers toward targets
@@ -271,9 +275,11 @@ sequenceDiagram
     end
 ```
 
-- Each player simulates its own physics and reports position/rotation; the host relays the full state. Clients never connect to each other.
-- Packets are reused in place and `peers` is a fixed-size slice of pre-allocated `peerState`s — no per-packet allocation.
-- `netvalidation.go` validates every incoming payload (finite numbers, expected shapes) before it touches game state.
+- Each player simulates its own physics and reports its position; the host relays the full state. Clients never connect to each other.
+- `systems.Network` owns the wire format. It validates every incoming payload (`DecodePosition`, `DecodeState`: finite numbers, string ids of at most 64 characters, expected shapes) and hands `game.Multiplayer` only decoded values: a `*mathx.Vec3` per client position on the host, a `*systems.NetState` on clients. Outgoing `POS`/`STATE` packets are reused in place, and `peers` is a fixed-size slice of `peerState`s, so there is no per-packet allocation.
+- A host accepts at most `systems.MaxNetPeers` (7) clients and closes further connections; a `STATE` is read up to `systems.MaxNetPlayers` (8) entries.
+- `Host` and `Connect` give up after `NetConnectTimeoutMs` (10 s), counted from the call, so an unreachable signalling server also times out.
+- If a client loses an established host connection (close or channel error), `Network.OnHostLost` fires and `Multiplayer` ends the session: proxies are removed, pausing works again, and `host`/`join` can be used again. A deliberate `Disconnect` never fires it.
 - `RemotePlayer` eases toward the latest target with exponential decay (`RemotePlayerLerpDecay`).
 
 Gameplay sync (pickups, hits, scores) is not implemented; the intended shape is "host as referee": clients claim pickups / report hits, the host confirms and broadcasts the result inside `STATE`.

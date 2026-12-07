@@ -22,6 +22,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Improved collision loading reliability with strict geometry validation and error reporting.
 - Reduced overall bundle and binary sizes by trimming redundant math and entity utilities.
 - Upgraded the GoFront compiler to `^1.9.2`; gameplay is unchanged, but the game script file is about a third larger than with the previous compiler.
+- **Breaking:** Multiplayer messages no longer carry player rotation, so players on older versions cannot see players on this one. Everyone in a session needs the same version; reload to update before hosting or joining.
+- A multiplayer session holds at most 8 players; the host turns away further joins.
 
 ### Removed
 
@@ -37,6 +39,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Fixed unnecessary skinned mesh draw passes on static objects without bones.
 - Fixed WebGPU texture mipmap generation and depth-stencil binding issues.
 - Fixed black or missing ambient lighting in arenas whose light grid has a single probe along an axis; a light grid with no probes on an axis is now rejected with a warning.
+- Joining a session no longer gets stuck when the host leaves: the game ends the session, removes the other players and lets you host or join again.
+- Hosting or joining now gives up after 10 seconds when the matchmaking server cannot be reached, instead of waiting forever.
+- If the game fails to load, or the graphics device stops responding mid-game, a dialog now offers a reload instead of leaving an endless loading screen or a frozen picture.
 
 ## [2026-09] — Legacy JavaScript engine
 

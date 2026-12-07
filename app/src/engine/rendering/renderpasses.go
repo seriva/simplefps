@@ -216,9 +216,9 @@ func (r *Renderer) sampleAmbient(scene SceneSource) {
 // Render draws one full frame: world geometry into the G-buffer, drop
 // shadows, FPS geometry, deferred lighting, transparents, emissive blur,
 // post-processing, optional FSR and the debug overlay. All inputs are
-// required; the frame is skipped if any is missing.
+// required; the frame is skipped if any is missing or the device is lost.
 func (r *Renderer) Render(cam *CameraView, scene SceneSource, opts *RenderOptions, time float32) {
-	if r.Backend == nil || cam == nil || scene == nil || opts == nil || r.passes == nil || !r.Ready() {
+	if r.Backend == nil || !r.Backend.Ready() || cam == nil || scene == nil || opts == nil || r.passes == nil || !r.Ready() {
 		return
 	}
 	b := r.Backend

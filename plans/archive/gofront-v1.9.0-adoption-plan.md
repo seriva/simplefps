@@ -3,7 +3,7 @@
 **Version:** continuous  
 **Status:** Completed (2026-11-13) — Phase 1 merged (#64–#66), Phase 2 merged (#67) on `gofront@1.9.2` (`U1`–`U3`, `U6` fixed upstream, `U5`/`G30` fixed; `U4` residual accepted: `app.js` 1,117,919 B, +33.8%). `U1`–`U6` below are the upstream entries as audited against GoFront `1.9.0` plus scratch `1.9.1` runs on 2026-11-12/13.  
 **Base branch:** main  
-**Related:** [`gofront-v1.8.0-adoption-plan.md`](../gofront-v1.8.0-adoption-plan.md) (predecessor; merged in #62, all tasks checked, header still says Draft), [`simd-collision-plan.md`](../simd-collision-plan.md) (independent; either order), GoFront `plans/v1.9.2/release-bundle-fixes-plan.md` (seriva/gofront, Draft: fixes `U6`, finishes `U4`), GoFront [`v1.9.1/follow-ups-2026-11-09-plan.md`](../../gofront/plans/v1.9.1/follow-ups-2026-11-09-plan.md) (the upstream patch release; since `04d073b6` it schedules all five: `U1`→`G26` Task 7.1/7.2, `U4`→`G29` Task 7.3, `U2`→`G27` Task 8.1, `U3`→`G28` Task 8.2, `U5`→`G30` Task 8.3)  
+**Related:** [`gofront-v1.8.0-adoption-plan.md`](gofront-v1.8.0-adoption-plan.md) (predecessor; merged in #62), [`simd-collision-plan.md`](../simd-collision-plan.md) (independent; either order), GoFront `plans/v1.9.2/release-bundle-fixes-plan.md` (seriva/gofront, Draft: fixes `U6`, finishes `U4`), GoFront [`v1.9.1/follow-ups-2026-11-09-plan.md`](../../gofront/plans/v1.9.1/follow-ups-2026-11-09-plan.md) (the upstream patch release; since `04d073b6` it schedules all five: `U1`→`G26` Task 7.1/7.2, `U4`→`G29` Task 7.3, `U2`→`G27` Task 8.1, `U3`→`G28` Task 8.2, `U5`→`G30` Task 8.3)  
 **Release note:** Upgraded the GoFront compiler to `^1.9.2`; gameplay is unchanged, but the game script file is about a third larger than with the previous compiler.  
 
 ---

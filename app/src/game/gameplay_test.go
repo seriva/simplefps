@@ -621,7 +621,7 @@ func TestGameSpawnAndUpdate(t *testing.T) {
 	// Menu state: no simulation, but the scene still updates.
 	state.State.Set(StateMenu)
 	g.accum = 0.05
-	g.Update(16)
+	g.Update(0.016)
 	if g.accum != 0 {
 		t.Error("accumulator should reset outside the game state")
 	}
@@ -629,7 +629,7 @@ func TestGameSpawnAndUpdate(t *testing.T) {
 	// Game state: fixed steps consume the accumulator.
 	state.State.Set(StateGame)
 	startY := g.Controller.Position.Y
-	g.Update(50) // 50ms -> 6 fixed steps of 1/120s
+	g.Update(0.05) // 50ms -> 6 fixed steps of 1/120s
 	if g.accum >= FixedDT {
 		t.Errorf("accumulator not consumed: %f", g.accum)
 	}
@@ -641,7 +641,7 @@ func TestGameSpawnAndUpdate(t *testing.T) {
 		t.Errorf("camera not synced from controller: %+v", cam.Position)
 	}
 	// Frame time above the cap is clamped.
-	g.Update(1000)
+	g.Update(1)
 	if g.accum >= FixedDT {
 		t.Error("accumulator should stay below one step after a long frame")
 	}

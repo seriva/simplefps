@@ -20,6 +20,23 @@ func initEngine(eng *engine.Engine) any {
 	}})
 }
 
+// reloadPage restarts the app; the only recovery from a fatal boot or GPU error.
+func reloadPage() {
+	if window != nil && window.location != nil {
+		window.location.reload()
+	}
+}
+
+// showFatal leaves gameplay (releasing pointer lock), hides the loading
+// screen and offers a reload.
+func showFatal(app *game.App, titleKey, messageKey string) {
+	if app.State.Current() == game.StateGame {
+		app.State.Pause()
+	}
+	app.Loading.Toggle(false)
+	app.UI.ShowDialog(game.Translate(titleKey), game.Translate(messageKey), reloadPage, nil)
+}
+
 async func boot() any {
 	systems.ActiveSettings.Load()
 	systems.GlobalConsole.Mount()
@@ -35,19 +52,10 @@ async func boot() any {
 	await initEngine(eng)
 	if eng.GetBackend() == nil {
 		// eng.Init already logged the failure; stop before touching GPU resources.
-		app.Loading.Toggle(false)
-		app.UI.ShowDialog(
-			game.Translate("RENDERER"),
-			game.Translate("WEBGPU_REQUIRED"),
-			func() {
-				if window != nil && window.location != nil {
-					window.location.reload()
-				}
-			},
-			nil,
-		)
+		showFatal(app, "RENDERER", "WEBGPU_REQUIRED")
 		return nil
 	}
+	eng.OnDeviceLost = func() { showFatal(app, "RENDERER", "GPU_LOST") }
 	eng.Input.Attach()
 
 	eng.Resources.Init(eng.GetBackend())
@@ -58,12 +66,13 @@ async func boot() any {
 	ok := await g.Load("demo")
 	if !ok {
 		systems.GlobalConsole.Error("Critical Game Initialization Failure: arena failed to load")
+		showFatal(app, "ERROR", "LOAD_FAILED")
 		return nil
 	}
 	// Networking keeps ticking while the engine is paused.
 	eng.SetCallbacks(
 		func(dt float32) { g.Update(dt) },
-		func(dt float32) { g.Multiplayer.Update(dt / 1000) },
+		func(dt float32) { g.Multiplayer.Update(dt) },
 	)
 
 	g.Controls.Init()
@@ -73,7 +82,7 @@ async func boot() any {
 	// Render one frame behind the blur before revealing the menu.
 	app.State.EnterGame()
 	if err := eng.Start(); err != nil {
-		app.Loading.Toggle(false)
+		showFatal(app, "ERROR", "LOAD_FAILED")
 		return nil
 	}
 	await time.Sleep(100 * time.Millisecond)

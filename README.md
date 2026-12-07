@@ -15,7 +15,7 @@ Simple first person arena shooter written in Go syntax, compiled to a seamless h
 - **Architecture**: Go packages (`engine`, `mathx`, `collision`, `physics`, `rendering`, `scene`, `game`, …) with an entity system, scene management, and comprehensive input handling. Collision and physics run in WebAssembly (WasmGC), `mathx` runs on both targets, and the rest in JavaScript. See [Architecture](docs/architecture.md).
 - **Cross-Platform**: Runs on Desktop, Android, and iOS with touch controls and responsive design
 - **Settings**: In-game settings menu with graphics (including renderer selection) and input configuration
-- **Networking**: Client-authoritative P2P multiplayer via PeerJS (WebRTC) for simple host/join sessions. See [Architecture — Networking](docs/architecture.md#networking).
+- **Networking**: Client-authoritative P2P multiplayer via PeerJS (WebRTC) for simple host/join sessions of up to 8 players. See [Architecture — Networking](docs/architecture.md#networking).
 
 ## Tech Stack
 

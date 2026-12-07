@@ -47,6 +47,8 @@ test.beforeEach(async ({ page }) => {
 			}
 		};
 		mockDevice.queue = mockQueue;
+		// A healthy device's lost promise never settles.
+		mockDevice.lost = new Promise(() => {});
 		const mockGpu = {
 			getPreferredCanvasFormat: () => "rgba8unorm",
 			requestAdapter: async () => ({
