@@ -52,7 +52,7 @@ playwright-report/
 test-results/
 
 # >>> bootstrap-managed
-# Agentic session artifacts — kept in sync by bootstrap/sync.sh; edit scaffold/.gitignore
+# Agentic session artifacts — kept in sync by `bs sync`; edit scaffold/.gitignore
 # in the bootstrap repo instead. Add project-specific ignores outside these markers.
 # (git only treats a leading # as a comment; trailing text becomes part of the pattern)
 # Claude Code superpowers

@@ -1,4 +1,4 @@
-# Managed by bootstrap/sync.sh: edit scaffold/lefthook-bootstrap.yml in the bootstrap repo, not here.
+# Managed by `bs sync`: edit scaffold/lefthook-bootstrap.yml in the bootstrap repo, not here.
 # Pulled into lefthook.yml via `extends:`; project-specific hooks belong in lefthook.yml.
 
 commit-msg:
