@@ -13,6 +13,7 @@ Design documents for planned features live in `plans/`
 | Feature | Difficulty | Status | Notes |
 |---|---|---|---|
 | [SIMD Collision](simd-collision-plan.md) | High | Draft | Unblocked (v1.8.0 adoption merged; re-run the Phase 1 entry gate on GoFront 2.x): per-voxel SoA triangle packets with front-to-back early-out (2.28× kernel, triangle tests ≈ 45% of a cast); gate ≥ 1.15× raycast |
+| [Renderer Pass Skipping & Material-Grouped Draw Order](renderer-pass-skip-draw-order-plan.md) | Medium | Draft | Dirty-tracked shadow-pass skip + emissive-blur gate when content is empty (lighting skip excluded: demo arena always has a sun); opaque draw lists grouped by material (scene-side sort + load-time index-group sort in `copyMeshArrays`); half-resolution light/shadow targets excluded (shadow/transparent passes depth-test the full-res Depth buffer) |
 | G-Buffer Depth Reconstruction | Medium | Planned (no plan yet) | Reconstruct world/view position from depth buffer; eliminates 16-byte worldPosition render target to cut mobile memory bandwidth |
 
 ---
