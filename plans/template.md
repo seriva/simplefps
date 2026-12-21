@@ -58,24 +58,17 @@
 
 ## Implementation Tasks
 
-[Phased sequential tasks; check them off (`- [x]`) as they land. Sizing and the task contract are defined in `/bs-plan` Step 4: 1 phase = 1 PR with 2–4 tasks, each task = one commit with `Files:` / `Test:` / `Done when:`. Phases scheduled later from review follow-ups are appended with the next number; existing phases are never renumbered.]
+[Flat sequential tasks; check them off (`- [x]`) as they land. Sizing and the task contract are defined in `/bs-plan` Step 4: 1 task = 1 fresh worker + 1 commit + 1 focused local review on `feat/<plan-slug>`, with `Files:` / `Test:` / `Done when:`. Optional `### <Group>` headings are purely cosmetic for readability. Tasks scheduled later from review follow-ups are appended with the next numbers; existing tasks are never renumbered.]
 
-### Phase 1: [Subsystem or Capability]
-- [ ] Task 1.1: [Implement core data structures / types]
+- [ ] Task 1: [Implement core data structures / types]
   - Files: `[1–3 source files]`
   - Test: `[failing unit test written first]`
   - Done when: `[falsifiable condition, e.g. types compile and unit test passes]`
-- [ ] Task 1.2: [Implement core logic]
+- [ ] Task 2: [Implement core logic]
   - Files: `[1–3 source files]`
   - Test: `[failing unit/integration test written first]`
   - Done when: `[falsifiable condition, e.g. specified inputs produce specified outputs]`
-- [ ] Task 1.3: [Implement boundary handling / error messages]
-  - Files: `[1–3 source files]`
+- [ ] Task 3: [Implement boundary handling, error messages, and user-facing docs]
+  - Files: `[1–3 source files, docs/]`
   - Test: `[negative-case test written first]`
   - Done when: `[invalid input yields the specified error instead of a crash]`
-
-### Phase 2: [Next Subsystem or Capability]
-- [ ] Task 2.1: [...; put user-facing docs updates in the last phase that changes behavior]
-  - Files: `[1–3 source files]`
-  - Test: `[failing test written first]`
-  - Done when: `[falsifiable condition]`
