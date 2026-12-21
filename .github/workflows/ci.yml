@@ -19,13 +19,12 @@ jobs:
   check:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+      pull-requests: write
 
     steps:
     - name: Checkout
       uses: actions/checkout@v7
-      with:
-        ref: ${{ github.head_ref || github.ref }}
 
     - name: Setup Node.js
       uses: actions/setup-node@v6
@@ -35,23 +34,6 @@ jobs:
 
     - name: Install dependencies
       run: npm ci
-
-    - name: Auto-format and Migrate (Dependabot only)
-      if: github.actor == 'dependabot[bot]'
-      run: |
-        npx @biomejs/biome migrate --write
-        npm run format
-
-    - name: Commit formatting (Dependabot only)
-      if: github.actor == 'dependabot[bot]'
-      run: |
-        git config --global user.name 'dependabot[bot]'
-        git config --global user.email '49699333+dependabot[bot]@users.noreply.github.com'
-        git add -A
-        if ! git diff --staged --quiet; then
-          git commit -m "chore: apply biome formatting"
-          git push
-        fi
 
     - name: Lint and type-check
       run: npm run check
@@ -64,6 +46,21 @@ jobs:
 
     - name: Performance gates (zero-alloc, SIMD canary)
       run: npm run test:perf
+
+    - name: Notify on deps-update PR
+      if: (success() || failure()) && github.event_name == 'pull_request' && startsWith(github.head_ref, 'chore/deps-') && github.event.pull_request.head.repo.full_name == github.repository
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        JOB_STATUS: ${{ job.status }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        if [ "$JOB_STATUS" = "success" ]; then
+          BODY="CI checks passed — ready to review and merge @seriva ([run]($RUN_URL))."
+        else
+          BODY="CI checks failed — please inspect the run @seriva ([run]($RUN_URL))."
+        fi
+        gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$BODY"
 
   build:
     needs: [check]

@@ -1,32 +1,9 @@
-# Dependabot configuration for automated dependency updates
+# Dependabot configuration for automated GitHub Actions updates
+# (npm dependencies are managed by the weekly .bootstrap/flows/deps-update workflow)
 # https://docs.github.com/en/code-security/dependabot/dependabot-version-updates
 
 version: 2
 updates:
-  # Monitor npm dependencies
-  - package-ecosystem: "npm"
-    directory: "/"
-    schedule:
-      interval: "monthly"
-    open-pull-requests-limit: 5
-    # Group all devDependencies together, and any other patch updates
-    groups:
-      dev-dependencies:
-        dependency-type: "development"
-      patch-updates:
-        patterns:
-          - "*"
-        update-types:
-          - "patch"
-    # Auto-merge minor and patch updates (optional - can remove if you want manual review)
-    labels:
-      - "dependencies"
-      - "automated"
-    # Semantic versioning prefix
-    commit-message:
-      prefix: "chore"
-      include: "scope"
-
   # Monitor GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"

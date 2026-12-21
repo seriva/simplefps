@@ -1,0 +1,247 @@
+{
+  "$schema": "https://raw.githubusercontent.com/seriva/bootstrap/main/workflows/flows/workflow.schema.json",
+  "schema_version": 1,
+  "name": "deps-update",
+  "facts": [
+    "git"
+  ],
+  "start_state": "preflight",
+  "rules_ref": "rules.md#workflow",
+  "emit": {
+    "WORKING_BRANCH": "{branch}",
+    "BASE_BRANCH": "{base}"
+  },
+  "states": {
+    "preflight": {
+      "description": "Route on working tree, branch, and update/test/fix/PR facts.",
+      "action": "evaluate",
+      "transitions": [
+        {
+          "trigger": "update_failed",
+          "target": "tests_failed",
+          "when": {
+            "branch": {
+              "startswith": "chore/deps-"
+            },
+            "update_failed": true
+          }
+        },
+        {
+          "trigger": "dirty_tree",
+          "target": "dirty_tree",
+          "when": {
+            "dirty": true
+          }
+        },
+        {
+          "trigger": "pr_opened",
+          "target": "done",
+          "when": {
+            "on_base_branch": true,
+            "pr_opened": true
+          }
+        },
+        {
+          "trigger": "on_base_branch",
+          "target": "create_branch",
+          "when": {
+            "on_base_branch": true
+          }
+        },
+        {
+          "trigger": "nothing_to_update",
+          "target": "up_to_date",
+          "when": {
+            "branch": {
+              "startswith": "chore/deps-"
+            },
+            "no_updates": true
+          }
+        },
+        {
+          "trigger": "fix_failed",
+          "target": "tests_failed",
+          "when": {
+            "branch": {
+              "startswith": "chore/deps-"
+            },
+            "fix_used": true,
+            "tests_status": "fail"
+          }
+        },
+        {
+          "trigger": "tests_passed",
+          "target": "open_pr",
+          "when": {
+            "branch": {
+              "startswith": "chore/deps-"
+            },
+            "tests_status": "pass"
+          }
+        },
+        {
+          "trigger": "needs_fix",
+          "target": "fix_breaking",
+          "when": {
+            "branch": {
+              "startswith": "chore/deps-"
+            },
+            "tests_status": "fail"
+          }
+        },
+        {
+          "trigger": "deps_committed",
+          "target": "run_tests",
+          "when": {
+            "branch": {
+              "startswith": "chore/deps-"
+            },
+            "deps_committed": true
+          }
+        },
+        {
+          "trigger": "deps_not_updated",
+          "target": "update_deps",
+          "when": {
+            "branch": {
+              "startswith": "chore/deps-"
+            }
+          }
+        },
+        {
+          "trigger": "foreign_branch",
+          "target": "wrong_branch",
+          "when": {}
+        }
+      ]
+    },
+    "create_branch": {
+      "description": "Fetch origin and create a chore/deps-<YYYY-MM-DD> branch off origin/<base>.",
+      "action": "run_command",
+      "next_cmd": "\"{cli}\" branch create chore/deps-<YYYY-MM-DD> --base \"{base}\"",
+      "next": "on base branch `{branch}`: run `{next_cmd}` with today's date, then re-run `bs next --workflow deps-update`",
+      "transitions": [
+        {
+          "trigger": "branch_created",
+          "target": "update_deps"
+        }
+      ]
+    },
+    "update_deps": {
+      "description": "Bump every dependency to its latest version; if anything changed, reinstall, refresh Playwright Chromium, migrate biome.json, and commit.",
+      "action": "run_command",
+      "rules_ref": "rules.md#update-deps",
+      "next_cmd": "npx --yes npm-check-updates -u",
+      "next": "run NEXT_CMD on `{branch}`; if `git status --porcelain` is empty re-run `bs next --workflow deps-update --fact no_updates=true`; otherwise run `npm install && npx playwright install chromium && npx @biomejs/biome migrate --write` (`npm install` runs `prepare`/`gofront prep`), stage `package.json` and `package-lock.json` (plus `biome.json` if modified), commit with `\"{cli}\" commit --exclude-hook format,lint -m \"chore(deps): update dependencies to latest\" -- <staged paths>`, and re-run `bs next --workflow deps-update --fact deps_committed=true`; if any command fails, stop and re-run `bs next --workflow deps-update --fact update_failed=true`",
+      "transitions": [
+        {
+          "trigger": "committed",
+          "target": "run_tests"
+        },
+        {
+          "trigger": "nothing_changed",
+          "target": "up_to_date"
+        },
+        {
+          "trigger": "update_failed",
+          "target": "tests_failed"
+        }
+      ]
+    },
+    "run_tests": {
+      "description": "Run the full SimpleFPS gate: Biome + SIMD + gofront check, unit, jsdom, perf/zero-alloc, Playwright smoke, and release PWA build.",
+      "action": "run_command",
+      "rules_ref": "rules.md#run-tests",
+      "emit": {
+        "HEAD": "{head_short}"
+      },
+      "next_cmd": "\"{cli}\" gate run -- env CI=1 npm run test:all",
+      "next": "on `{branch}` at {head_short}: run NEXT_CMD, and if it exits 0 run `\"{cli}\" gate run -- npm run build` as a separate command; re-run `bs next --workflow deps-update --fact tests_status=pass` (keeping `--fact fix_used=true` if a fix already ran) only if both exit 0, otherwise stop at the first failure and re-run with `--fact tests_status=fail` (keeping `--fact fix_used=true` if a fix already ran)",
+      "transitions": [
+        {
+          "trigger": "green",
+          "target": "open_pr"
+        },
+        {
+          "trigger": "red_first",
+          "target": "fix_breaking",
+          "guard": "1st red"
+        },
+        {
+          "trigger": "red_after_fix",
+          "target": "tests_failed",
+          "guard": "fix_used"
+        }
+      ]
+    },
+    "fix_breaking": {
+      "description": "Dispatch fresh deps-fixer worker via T3 Code (max 1 automatic attempt) to adapt code/config/tests to breaking dependency upgrades.",
+      "action": "dispatch",
+      "role": "deps-fixer",
+      "route_role": "fixer",
+      "verify": "writer",
+      "rules_ref": "rules.md#fix-breaking",
+      "emit": {
+        "HEAD": "{head_short}"
+      },
+      "next_cmd": "\"{cli}\" prompt deps-fixer --branch \"{branch}\" --base \"{base}\" --findings-file <failure-log>",
+      "next": "record PRE_WORK_SHA, write the failing gate output to a temp file, render NEXT_CMD, and dispatch `deps-fixer` via delegate_task; after it replies, run `\"{cli}\" verify commits --branch \"{branch}\" --base \"{base}\" --role fixer --since \"<PRE_WORK_SHA>\" --gate-line \"<last line>\"`; if it committed a fix cleanly, re-run `bs next --workflow deps-update --fact fix_used=true --fact deps_committed=true` to re-run the gate, otherwise re-run with `--fact fix_used=true --fact tests_status=fail`",
+      "transitions": [
+        {
+          "trigger": "fix_committed",
+          "target": "run_tests"
+        },
+        {
+          "trigger": "fix_aborted",
+          "target": "tests_failed"
+        }
+      ]
+    },
+    "open_pr": {
+      "description": "Push the verified deps branch to origin, open a GitHub PR for review/merge, and switch back to the base branch.",
+      "action": "run_command",
+      "rules_ref": "rules.md#open-pr",
+      "emit": {
+        "HEAD": "{head_short}"
+      },
+      "next_cmd": "git push -u origin \"{branch}\" && gh pr create --base \"{base}\" --head \"{branch}\" --title \"chore(deps): update dependencies (<YYYY-MM-DD>)\" --body-file <summary-file> && git checkout \"{base}\"",
+      "next": "write a concise PR summary (package bumps old -> new with majors flagged, any `deps-fixer` changes, and gate results) to a temp file, run NEXT_CMD, record the PR URL, and if it succeeds re-run `bs next --workflow deps-update --fact pr_opened=true` (if push or `gh pr create` fails, stop and report the error)",
+      "transitions": [
+        {
+          "trigger": "pr_opened",
+          "target": "done"
+        }
+      ]
+    },
+    "done": {
+      "description": "Dependencies updated, full gate green, and PR opened on GitHub for review and merge.",
+      "action": "stop",
+      "terminal": true,
+      "next": "report the PR URL, the packages that changed (old -> new, flag major bumps), any fix commits made by `deps-fixer`, and the gate result; do not merge the PR"
+    },
+    "up_to_date": {
+      "description": "Every dependency is already at its latest version.",
+      "action": "stop",
+      "terminal": true,
+      "next": "report that all dependencies are already current, then run `git checkout \"{base}\" && [ \"$(git rev-parse \"{branch}\")\" = \"$(git rev-parse \"{base_ref}\")\" ] && git branch -D \"{branch}\"` to drop the empty branch"
+    },
+    "tests_failed": {
+      "description": "The update failed or the gate remained red after the single fix attempt; the branch is kept local and unpushed for inspection.",
+      "action": "stop",
+      "terminal": true,
+      "next": "report the failing command and its error output, which packages had major bumps, any fix attempt made, and leave `{branch}` local and unpushed for the user; do not retry, revert, push, or merge"
+    },
+    "dirty_tree": {
+      "description": "Working tree or .probes/ is dirty before the update starts or after an interrupted worker.",
+      "action": "stop",
+      "terminal": true,
+      "next": "stop and list uncommitted paths (or leftover .probes/) for the user to clean or commit; never stash, discard, or commit them"
+    },
+    "wrong_branch": {
+      "description": "Started on a branch that is neither the base branch nor a chore/deps-* branch.",
+      "action": "stop",
+      "terminal": true,
+      "next": "currently on `{branch}`, which is not `{base}` or a `chore/deps-*` branch: ask the user to switch to `{base}` and re-run"
+    }
+  }
+}
