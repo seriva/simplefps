@@ -69,7 +69,7 @@ docs/superpowers/
 .tabnine/
 # generic agent session files
 *.agent-session
-# throwaway probes written by /bs-plan and /bs-review / /bs-run loop reviewers
+# throwaway probes written by /bs-plan, /bs-review, and /bs-run reviewers
 .probes/
 
 # Tool-specific session & memory directories — only session/state subpaths, so
