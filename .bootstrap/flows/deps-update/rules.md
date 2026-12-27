@@ -33,5 +33,5 @@ Rules for the SimpleFPS `deps-update` workflow (`.bootstrap/flows/deps-update/wo
 ## open-pr
 
 - Write the PR body in plain prose (no internal task/plan IDs): list every bumped package (`old -> new`, flagging **major** bumps), summarize any `deps-fixer` code/config/test adaptations (or note "None — clean bump"), and include the local gate results (`CI=1 npm run test:all` and `npm run build`).
-- Push only `{branch}` (`git push -u origin "{branch}"`, never `--force`), open the PR against `{base}` via `gh pr create`, and switch back to `{base}` so the working tree is ready for the next weekly run.
+- Push only `{branch}` (`git push -u origin "{branch}"`, never `--force`), open the PR against `{base}` via `gh pr create`, and switch back to `{base}` (or detach at `{base_ref}` inside a linked worktree where `{base}` is checked out elsewhere) so the working tree is ready for the next weekly run.
 - Never run `gh pr merge`; leave the PR open for GitHub Actions CI and the user to merge.

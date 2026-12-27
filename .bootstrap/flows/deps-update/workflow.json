@@ -37,7 +37,6 @@
           "trigger": "pr_opened",
           "target": "done",
           "when": {
-            "on_base_branch": true,
             "pr_opened": true
           }
         },
@@ -46,6 +45,16 @@
           "target": "create_branch",
           "when": {
             "on_base_branch": true
+          }
+        },
+        {
+          "trigger": "on_t3_worktree_branch",
+          "target": "create_branch",
+          "when": {
+            "branch": {
+              "startswith": "t3/"
+            },
+            "commits_ahead": 0
           }
         },
         {
@@ -119,7 +128,7 @@
       "description": "Fetch origin and create a chore/deps-<YYYY-MM-DD> branch off origin/<base>.",
       "action": "run_command",
       "next_cmd": "\"{cli}\" branch create chore/deps-<YYYY-MM-DD> --base \"{base}\"",
-      "next": "on base branch `{branch}`: run `{next_cmd}` with today's date, then re-run `bs next --workflow deps-update`",
+      "next": "on `{branch}`: run `{next_cmd}` with today's date, then re-run `bs next --workflow deps-update`",
       "transitions": [
         {
           "trigger": "branch_created",
@@ -198,13 +207,13 @@
       ]
     },
     "open_pr": {
-      "description": "Push the verified deps branch to origin, open a GitHub PR for review/merge, and switch back to the base branch.",
+      "description": "Push the verified deps branch to origin, open a GitHub PR for review/merge, and switch back to the base branch (or detach in a linked worktree).",
       "action": "run_command",
       "rules_ref": "rules.md#open-pr",
       "emit": {
         "HEAD": "{head_short}"
       },
-      "next_cmd": "git push -u origin \"{branch}\" && gh pr create --base \"{base}\" --head \"{branch}\" --title \"chore(deps): update dependencies (<YYYY-MM-DD>)\" --body-file <summary-file> && git checkout \"{base}\"",
+      "next_cmd": "git push -u origin \"{branch}\" && gh pr create --base \"{base}\" --head \"{branch}\" --title \"chore(deps): update dependencies (<YYYY-MM-DD>)\" --body-file <summary-file> && (git checkout \"{base}\" 2>/dev/null || git checkout --detach \"{base_ref}\")",
       "next": "write a concise PR summary (package bumps old -> new with majors flagged, any `deps-fixer` changes, and gate results) to a temp file, run NEXT_CMD, record the PR URL, and if it succeeds re-run `bs next --workflow deps-update --fact pr_opened=true` (if push or `gh pr create` fails, stop and report the error)",
       "transitions": [
         {
@@ -223,7 +232,7 @@
       "description": "Every dependency is already at its latest version.",
       "action": "stop",
       "terminal": true,
-      "next": "report that all dependencies are already current, then run `git checkout \"{base}\" && [ \"$(git rev-parse \"{branch}\")\" = \"$(git rev-parse \"{base_ref}\")\" ] && git branch -D \"{branch}\"` to drop the empty branch"
+      "next": "report that all dependencies are already current, then run `(git checkout \"{base}\" 2>/dev/null || git checkout --detach \"{base_ref}\") && [ \"$(git rev-parse \"{branch}\")\" = \"$(git rev-parse \"{base_ref}\")\" ] && git branch -D \"{branch}\"` to drop the empty branch"
     },
     "tests_failed": {
       "description": "The update failed or the gate remained red after the single fix attempt; the branch is kept local and unpushed for inspection.",
@@ -238,10 +247,10 @@
       "next": "stop and list uncommitted paths (or leftover .probes/) for the user to clean or commit; never stash, discard, or commit them"
     },
     "wrong_branch": {
-      "description": "Started on a branch that is neither the base branch nor a chore/deps-* branch.",
+      "description": "Started on a branch that is neither the base branch, a clean t3/* worktree branch, nor a chore/deps-* branch.",
       "action": "stop",
       "terminal": true,
-      "next": "currently on `{branch}`, which is not `{base}` or a `chore/deps-*` branch: ask the user to switch to `{base}` and re-run"
+      "next": "currently on `{branch}`, which is not `{base}`, a clean `t3/*` worktree branch, or a `chore/deps-*` branch: ask the user to switch to `{base}` and re-run"
     }
   }
 }
