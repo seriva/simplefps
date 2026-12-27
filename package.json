@@ -31,12 +31,12 @@
     "peerjs": "^1.5.5"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.66.1",
-    "gofront": "^2.2.0",
+    "gofront": "^2.3.0",
     "jsdom": "^31.3.0",
     "lefthook": "^2.3.3",
-    "rolldown": "^1.5.1"
+    "rolldown": "^1.6.0"
   },
   "gofront": {
     "vendor": {
