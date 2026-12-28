@@ -58,17 +58,20 @@
 
 ## Implementation Tasks
 
-[Flat sequential tasks; check them off (`- [x]`) as they land. Sizing and the task contract are defined in `/bs-plan` Step 4: 1 task = 1 fresh worker + 1 commit + 1 focused local review on `feat/<plan-slug>`, with `Files:` / `Test:` / `Done when:`. Optional `### <Group>` headings are purely cosmetic for readability. Tasks scheduled later from review follow-ups are appended with the next numbers; existing tasks are never renumbered.]
+[Flat sequential tasks; check them off (`- [x]`) as they land. Sizing and the task contract are defined in `/bs-plan` Step 4: 1 task = 1 fresh worker + 1 commit + 1 focused local review on `feat/<plan-slug>`, capped at 1–3 exact source files (no globs), ≤ ~150 changed lines / ≤ ~40 edit sites, and 1 concern, with `Files:` / `Spec:` / `Test:` / `Done when:`. Optional `### <Group>` headings are purely cosmetic for readability. Tasks scheduled later from review follow-ups are appended with the next numbers; existing tasks are never renumbered.]
 
-- [ ] Task 1: [Implement core data structures / types]
-  - Files: `[1–3 source files]`
-  - Test: `[failing unit test written first]`
-  - Done when: `[falsifiable condition, e.g. types compile and unit test passes]`
-- [ ] Task 2: [Implement core logic]
-  - Files: `[1–3 source files]`
-  - Test: `[failing unit/integration test written first]`
-  - Done when: `[falsifiable condition, e.g. specified inputs produce specified outputs]`
-- [ ] Task 3: [Implement boundary handling, error messages, and user-facing docs]
-  - Files: `[1–3 source files, docs/]`
-  - Test: `[negative-case test written first]`
-  - Done when: `[invalid input yields the specified error instead of a crash]`
+- [ ] Task 1: [Add core data structures / types (no caller migration)]
+  - Files: `[1–3 exact source file paths; no globs]`
+  - Spec: `[exact exported/method signatures, field names, data shapes, line/function anchors for edits, edge cases, and non-goals]`
+  - Test: `[exact test file(s) and concrete input -> expected assertions written first]`
+  - Done when: `[runnable command(s) + falsifiable invariant, e.g. unit test passes]`
+- [ ] Task 2: [Wire shim / core logic]
+  - Files: `[1–3 exact source file paths; no globs]`
+  - Spec: `[exact functions/anchors to edit, compatibility shim/dual-write details if refactoring >3 files, edge cases]`
+  - Test: `[exact test file(s) and concrete assertions written first]`
+  - Done when: `[runnable command(s) + falsifiable condition]`
+- [ ] Task 3: [Migrate callers / handle boundaries and update user-facing docs]
+  - Files: `[1–3 exact source file paths, docs/; no globs]`
+  - Spec: `[exact call sites/anchors to migrate, error behavior, doc updates]`
+  - Test: `[exact test file(s) and negative/migration cases written first]`
+  - Done when: `[runnable command(s) + grep/invariant check]`
