@@ -58,20 +58,20 @@
 
 ## Implementation Tasks
 
-[Flat sequential tasks; check them off (`- [x]`) as they land. Sizing and the task contract are defined in `/bs-plan` Step 4: 1 task = 1 fresh worker + 1 commit + 1 focused local review on `feat/<plan-slug>`, sized by complexity & tier (1–3 exact source files & ~100–200 net logic LOC for new logic; 1 cohesive module/layer for mechanical transforms or pure data; no lazy globs; 1 concern), with `Files:` / `Spec:` / `Test:` / `Done when:`. Optional `### <Group>` headings are purely cosmetic for readability. Tasks scheduled later from review follow-ups are appended with the next numbers; existing tasks are never renumbered.]
+[Flat sequential tasks; check them off (`- [x]`) as they land. Sizing and the task contract are defined in `/bs-plan` Step 4: 1 task = 1 fresh worker + 1 commit + 1 focused local review on `feat/<plan-slug>`, sized by complexity & tier (1–3 exact source files & ~100–200 net logic LOC for new logic; 1 cohesive module/layer for mechanical transforms or pure data, capped for `low` tier at ≤6 symbols and ~50 hand edits — above ~50 sites use a transform script + fixture check or symbol/function-group splits; no lazy globs; 1 concern), with `Files:` / `Spec:` / `Test:` / `Done when:`. Optional `### <Group>` headings are purely cosmetic for readability. Tasks scheduled later from review follow-ups are appended with the next numbers; existing tasks are never renumbered.]
 
 - [ ] Task 1: [Add core data structures / types (no caller migration)]
   - Files: `[exact source file paths; no lazy globs]`
-  - Spec: `[exact exported/method signatures, field names, data shapes, symbol/function anchors, edge cases, and non-goals]`
+  - Spec: `[exact exported/method signatures, field names, data shapes, symbol/function anchors, pseudocode for tricky logic/concurrency, edge cases, and non-goals]`
   - Test: `[exact test file(s) and concrete input -> expected assertions written first]`
   - Done when: `[runnable command(s) + falsifiable invariant, e.g. unit test passes]`
-- [ ] Task 2: [Wire shim / core logic]
+- [ ] Task 2: [Wire shim / core logic or parameter threading]
   - Files: `[exact source file paths; no lazy globs]`
-  - Spec: `[exact symbols/functions to edit, compatibility shim/dual-write rules if refactoring across layers, edge cases]`
+  - Spec: `[exact symbols/functions to edit, old -> new signature table + callers for param threading, compatibility shim/dual-write rules, edge cases]`
   - Test: `[exact test file(s) and concrete assertions written first]`
   - Done when: `[runnable command(s) + falsifiable condition]`
 - [ ] Task 3: [Migrate callers / handle boundaries and update user-facing docs]
   - Files: `[exact source file paths for this module/layer, docs/; no lazy globs]`
-  - Spec: `[migration rule, tricky call sites/exceptions by symbol name, error behavior, doc updates]`
-  - Test: `[exact test file(s) and negative/migration cases written first]`
-  - Done when: `[runnable command(s) + grep/invariant check]`
+  - Spec: `[migration rule or transform script + fixture check if >50 sites, 1 before/after snippet per pattern, tricky call sites/exceptions by symbol name, error behavior, doc updates]`
+  - Test: `[exact test file(s), before -> after grep count check, and negative/migration cases written first]`
+  - Done when: `[runnable command(s) + grep count check (before -> 0)]`
